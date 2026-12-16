@@ -1,0 +1,19 @@
+# Abhängigkeiten
+node_modules/
+
+# Laufzeitdaten (TipIt-Sets, Spielstand) – werden vom Server angelegt
+data/
+
+# Lokale Konfiguration mit Geheimnissen
+.env
+.env.*
+!.env.example
+
+# Logs & Systemdateien
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Testartefakte
+test-results/

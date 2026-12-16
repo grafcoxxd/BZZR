@@ -1,753 +1,1025 @@
-const socket = io();
+// TipIt – Spieler- und Moderatoransicht
+import {
+  $, h, setText, setNumber, animate, connect, request, trackConnection, throttle, toast, report, confirmDialog,
+  trapFocus, createPlayerSession, storage
+} from './common.js';
+import { playerMark } from './player-marks.js';
 
-// URL Modus (Spieler oder Moderator)
-const urlParams = new URLSearchParams(window.location.search);
-const isModerator = urlParams.get('mod') === 'true' || urlParams.get('role') === 'moderator';
+const wantsModerator = new URLSearchParams(window.location.search).get('mod') === 'true';
+const LOGIN_URL = `/login.html?next=${encodeURIComponent('/tipit.html?mod=true')}`;
 
-// DOM Elemente
-const nameEntryDiv = document.getElementById('nameEntry');
-const gameContainerDiv = document.getElementById('game-container');
-const playerNameInput = document.getElementById('playerNameInput');
-const registerPlayerBtn = document.getElementById('registerPlayerBtn');
-const hintsListContainer = document.getElementById('hints-list');
-const tipitStatus = document.getElementById('tipitStatus');
-const modBadge = document.getElementById('modBadge');
-const moderatorTargetTerm = document.getElementById('moderatorTargetTerm');
-const openConfigBtn = document.getElementById('openConfigBtn');
-const toggleAnswersBtn = document.getElementById('toggleAnswersBtn');
-const modConfigModal = document.getElementById('modConfigModal');
-const closeConfigBtn = document.getElementById('closeConfigBtn');
-const cancelConfigBtn = document.getElementById('cancelConfigBtn');
-const saveConfigBtn = document.getElementById('saveConfigBtn');
-const resetTipitBtn = document.getElementById('resetTipitBtn');
-const resetTipitCoinsBtn = document.getElementById('resetTipitCoinsBtn');
-const previousRoundBtn = document.getElementById('previousRoundBtn');
-const nextRoundBtn = document.getElementById('nextRoundBtn');
-const roundPageIndicator = document.getElementById('roundPageIndicator');
-const cfgTargetTerm = document.getElementById('cfgTargetTerm');
-const cfgBonusHint = document.getElementById('cfgBonusHint');
-const cfgHintsContainer = document.getElementById('cfgHintsContainer');
-const personalHintsPanel = document.getElementById('personalHintsPanel');
-const personalHintsList = document.getElementById('personalHintsList');
-
-const gameVolumeSlider = document.getElementById('gameVolume');
-const liveVolumeSlider = document.getElementById('liveVolume');
-
-const buzzerSound = document.getElementById('buzzerSound');
-const correctSound = document.getElementById('correctSound');
-const wrongSound = document.getElementById('wrongSound');
-
-let playerName = null;
-let latestPlayers = [];
-let playerRevealedHints = {}; // { [playerName]: [hintIndex, ...] }
-let globalRevealedHints = new Set(); // Set of hintIndices revealed
-let bonusHintRevealed = false;
-let answersRevealed = false;
-let bonusHintText = "Das ist ein Bonushinweis für alle!";
-let targetTerm = '';
-let activeRoundIndex = 0;
-let editingRoundIndex = 0;
-let rounds = [];
-let currentHints = Array.from({ length: 10 }, (_, i) => ({
-    id: i + 1,
-    title: `Hinweis ${i + 1}`,
-    text: `Tipp ${i + 1}`,
-    cost: [1, 1, 2, 2, 3, 3, 4, 4, 5, 5][i]
-}));
-
-// Slots für bis zu 6 Spieler in spezifischer Reihenfolge:
-// 1: Top-Left (slot-0)
-// 2: Top-Right (slot-1)
-// 3: Bot-Left (slot-2)
-// 4: Bot-Right (slot-3)
-// 5: Mid-Left (slot-4)
-// 6: Mid-Right (slot-5)
-const SLOT_IDS = [
-    'slot-0', // Top-Left
-    'slot-1', // Top-Right
-    'slot-2', // Bot-Left
-    'slot-3', // Bot-Right
-    'slot-4', // Mid-Left
-    'slot-5'  // Mid-Right
-];
-
-const HINT_COLORS = [
-    { background: '#28627a', border: 'transparent', text: '#d6f4fc' },
-    { background: '#35714a', border: 'transparent', text: '#dcf7e5' },
-    { background: '#85652c', border: 'transparent', text: '#fff3d6' },
-    { background: '#8b4652', border: 'transparent', text: '#ffe0e4' },
-    { background: '#604181', border: 'transparent', text: '#f0e7ff' },
-    { background: '#247a73', border: 'transparent', text: '#d9faf5' },
-    { background: '#8d5738', border: 'transparent', text: '#ffeadb' },
-    { background: '#91495f', border: 'transparent', text: '#ffe2ed' },
-    { background: '#3e638d', border: 'transparent', text: '#e3efff' },
-    { background: '#4f7831', border: 'transparent', text: '#effadc' }
-];
-
-function getHintColor(hintIndex) {
-    return HINT_COLORS[(hintIndex - 1) % HINT_COLORS.length];
-}
-
-// --- Lautstärke-Steuerung ---
-const updateGameVolume = () => {
-    const vol = parseFloat(gameVolumeSlider.value);
-    if (buzzerSound) buzzerSound.volume = vol;
-    if (correctSound) correctSound.volume = vol * 0.6;
-    if (wrongSound) wrongSound.volume = vol * 0.6;
-    localStorage.setItem('gameVolume', vol);
+const els = {
+  conn: $('#connStatus'),
+  modBadge: $('#modBadge'),
+  backLink: $('#backLink'),
+  leaveBtn: $('#leaveBtn'),
+  joinView: $('#joinView'),
+  joinForm: $('#joinForm'),
+  joinBtn: $('#joinBtn'),
+  joinError: $('#joinError'),
+  nameInput: $('#playerNameInput'),
+  gameView: $('#gameView'),
+  roundLabel: $('#roundLabel'),
+  targetTerm: $('#moderatorTargetTerm'),
+  wallet: $('#wallet'),
+  myCoins: $('#myCoins'),
+  myCoinsOf: $('#myCoinsOf'),
+  coinDots: $('#coinDots'),
+  myScore: $('#myScore'),
+  myPoints: $('#myPoints'),
+  toolbar: $('#modToolbar'),
+  openConfig: $('#openConfigBtn'),
+  openImport: $('#openImportBtn'),
+  toggleAnswers: $('#toggleAnswersBtn'),
+  resetRound: $('#resetRoundBtn'),
+  resetPoints: $('#resetPointsBtn'),
+  answerForm: $('#answerForm'),
+  answerInput: $('#answerInput'),
+  answerNote: $('#answerNote'),
+  assignBar: $('#assignBar'),
+  assignText: $('#assignText'),
+  assignCancel: $('#assignCancelBtn'),
+  bonusCard: $('#bonusCard'),
+  bonusText: $('#bonusText'),
+  revealBonus: $('#revealBonusBtn'),
+  hintsList: $('#hintsList'),
+  playersList: $('#playersList'),
+  noPlayers: $('#noPlayers')
 };
 
-const updateLiveVolume = () => {
-    const vol = parseFloat(liveVolumeSlider.value);
-    localStorage.setItem('liveVolume', vol);
-};
+const socket = connect();
+let isModerator = false;
+let state = null;
+let selectedHintUid = null; // Moderator: ausgewählter Hinweis für die Zuweisung
+let syncAnswerFromServer = false;
+const rows = new Map(); // playerId -> Spielerzeile
+const cards = []; // Hinweiskarten 1–10
 
-gameVolumeSlider.addEventListener('input', updateGameVolume);
-liveVolumeSlider.addEventListener('input', updateLiveVolume);
+// Preisstufe 1–10 für die Farbe; ungewöhnliche Preise (0 oder über 10) landen am Rand der Palette.
+const priceStep = (cost) => Math.min(10, Math.max(1, cost));
 
-// LocalStorage Wiederherstellung & Moderator Check
-window.addEventListener('DOMContentLoaded', () => {
-    const savedGameVol = localStorage.getItem('gameVolume');
-    const savedLiveVol = localStorage.getItem('liveVolume');
-    const savedName = localStorage.getItem('playerName');
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
-    if (savedGameVol !== null) {
-        gameVolumeSlider.value = savedGameVol;
-        updateGameVolume();
-    }
-    if (savedLiveVol !== null) {
-        liveVolumeSlider.value = savedLiveVol;
-        updateLiveVolume();
-    }
-    if (savedName) {
-        playerNameInput.value = savedName;
-    }
+// Moderator-Aktionen mit einheitlicher Rückmeldung.
+async function act(event, payload, successMessage) {
+  const result = await request(socket, event, payload);
+  if (result.code === 'unauthorized') {
+    toast('Deine Moderator-Anmeldung ist abgelaufen.', 'error');
+    setTimeout(() => window.location.assign(LOGIN_URL), 1200);
+    return result;
+  }
+  report(result, successMessage);
+  return result;
+}
 
-    if (isModerator) {
-        socket.emit('register-moderator');
-        if (modBadge) modBadge.classList.remove('hidden');
-        nameEntryDiv.classList.add('hidden');
-        gameContainerDiv.classList.remove('hidden');
-        setupModeratorUI();
-    }
-
-    renderHintList();
+// ------------------------------------------------------------ Rollen
+socket.on('session', ({ isModerator: authenticated }) => {
+  if (wantsModerator && !authenticated) {
+    window.location.assign(LOGIN_URL);
+    return;
+  }
+  if (wantsModerator && !isModerator) {
+    isModerator = true;
+    setupModerator();
+  }
 });
 
-// Zusätzliche UI-Anpassungen für Moderator (z. B. Bonushinweis-Button & Config Modal Button)
-function setupModeratorUI() {
-    const bonusCard = document.getElementById('bonus-hint-card');
-    if (bonusCard) {
-        const bonusControlArea = bonusCard.querySelector('.flex.items-center.gap-2');
-        if (bonusControlArea) {
-            bonusControlArea.innerHTML = `
-                <button id="revealBonusBtn" class="bg-amber-500 hover:bg-amber-600 text-gray-900 font-bold text-xs py-1 px-2.5 rounded-lg transition shadow flex items-center gap-1">
-                    👁️ Für alle aufdecken
-                </button>
-            `;
-            document.getElementById('revealBonusBtn').addEventListener('click', toggleBonusHint);
-        }
-    }
-
-    if (openConfigBtn) {
-        openConfigBtn.classList.remove('hidden');
-        openConfigBtn.addEventListener('click', openConfigModal);
-    }
-    if (toggleAnswersBtn) {
-        toggleAnswersBtn.classList.remove('hidden');
-        toggleAnswersBtn.addEventListener('click', () => socket.emit('tipit-toggle-answers'));
-    }
-    if (closeConfigBtn) closeConfigBtn.addEventListener('click', closeConfigModal);
-    if (cancelConfigBtn) cancelConfigBtn.addEventListener('click', closeConfigModal);
-    if (saveConfigBtn) saveConfigBtn.addEventListener('click', saveConfigModal);
-    if (previousRoundBtn) previousRoundBtn.addEventListener('click', () => changeRound(editingRoundIndex - 1));
-    if (nextRoundBtn) nextRoundBtn.addEventListener('click', () => changeRound(editingRoundIndex + 1));
-    if (resetTipitBtn) {
-        resetTipitBtn.addEventListener('click', () => {
-            if (confirm("Möchtest du wirklich alle TipIt-Hinweise zurücksetzen?")) {
-                socket.emit('tipit-reset');
-                closeConfigModal();
-            }
-        });
-    }
-    if (resetTipitCoinsBtn) {
-        resetTipitCoinsBtn.addEventListener('click', () => {
-            if (confirm("Möchtest du das Gold aller Spieler auf 15 zurücksetzen?")) {
-                socket.emit('tipit-reset-coins');
-            }
-        });
-    }
-}
-
-function updateRoundNavigation() {
-    if (previousRoundBtn) previousRoundBtn.disabled = editingRoundIndex === 0;
-    if (roundPageIndicator) {
-        roundPageIndicator.textContent = `Seite ${editingRoundIndex + 1} von ${Math.max(rounds.length, 1)}`;
-    }
-}
-
-function changeRound(nextRoundIndex) {
-    if (!isModerator || nextRoundIndex < 0) return;
-
-    saveEditorRoundDraft();
-    if (nextRoundIndex === rounds.length) {
-        rounds.push({
-            targetTerm: '',
-            bonusHintText: 'Das ist ein Bonushinweis für alle!',
-            hints: Array.from({ length: 10 }, (_, i) => ({
-                id: i + 1,
-                title: `Hinweis ${i + 1}`,
-                text: `Tipp ${i + 1}`,
-                cost: [1, 1, 2, 2, 3, 3, 4, 4, 5, 5][i]
-            }))
-        });
-        socket.emit('tipit-create-round');
-    }
-    if (nextRoundIndex >= rounds.length) return;
-
-    editingRoundIndex = nextRoundIndex;
-    openConfigModal();
-}
-
-function escapeHtml(str) {
-    if (!str) return '';
-    return String(str)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#039;");
-}
-
-function openConfigModal() {
-    if (!modConfigModal) return;
-
-    if (modConfigModal.classList.contains('hidden')) {
-        editingRoundIndex = activeRoundIndex;
-    }
-
-    const editingRound = rounds[editingRoundIndex] || {
-        targetTerm,
-        bonusHintText,
-        hints: currentHints
-    };
-
-    if (cfgTargetTerm) {
-        cfgTargetTerm.value = editingRound.targetTerm || '';
-    }
-    if (cfgBonusHint) {
-        cfgBonusHint.value = editingRound.bonusHintText || '';
-    }
-
-    if (cfgHintsContainer) {
-        cfgHintsContainer.innerHTML = '';
-        for (let i = 1; i <= 10; i++) {
-            const hintObj = editingRound.hints.find(h => h.id === i) || {
-                id: i,
-                title: `Hinweis ${i}`,
-                text: `Tipp ${i}`,
-                cost: [1, 1, 2, 2, 3, 3, 4, 4, 5, 5][i - 1]
-            };
-
-            const row = document.createElement('div');
-            row.className = 'bg-gray-900/40 border border-gray-700/80 p-3 rounded-xl flex flex-col sm:flex-row gap-3 items-center';
-            row.innerHTML = `
-                <div class="flex items-center gap-2 sm:w-1/4">
-                    <span class="w-6 h-6 rounded-full bg-teal-500/20 text-teal-400 text-xs font-bold flex items-center justify-center shrink-0">#${i}</span>
-                    <input type="text" id="cfgTitle_${i}" value="${escapeHtml(hintObj.title)}" placeholder="Titel in Liste" class="w-full p-2 rounded bg-gray-700 border border-gray-600 text-white text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-teal-400">
-                </div>
-                <div class="flex-grow w-full sm:w-2/4">
-                    <input type="text" id="cfgText_${i}" value="${escapeHtml(hintObj.text)}" placeholder="Inhalt des Tipps..." class="w-full p-2 rounded bg-gray-700 border border-gray-600 text-white text-xs focus:outline-none focus:ring-1 focus:ring-teal-400">
-                </div>
-                <div class="flex items-center gap-1.5 w-full sm:w-1/4 justify-end">
-                    <span class="text-xs text-amber-400 font-bold">Kosten:</span>
-                    <input type="number" id="cfgCost_${i}" value="${hintObj.cost}" min="0" max="99" class="w-16 p-2 rounded bg-gray-700 border border-gray-600 text-white text-xs font-bold text-center focus:outline-none focus:ring-1 focus:ring-teal-400">
-                    <span class="text-xs text-gray-400">💰</span>
-                </div>
-            `;
-            cfgHintsContainer.appendChild(row);
-        }
-    }
-
-    modConfigModal.classList.remove('hidden');
-    updateRoundNavigation();
-}
-
-function closeConfigModal() {
-    if (modConfigModal) {
-        modConfigModal.classList.add('hidden');
-    }
-}
-
-function getEditorConfig() {
-    const targetTermVal = cfgTargetTerm ? cfgTargetTerm.value.trim() : '';
-    const bonusHintVal = cfgBonusHint ? cfgBonusHint.value.trim() : '';
-    const hintsArr = [];
-
-    for (let i = 1; i <= 10; i++) {
-        const titleEl = document.getElementById(`cfgTitle_${i}`);
-        const textEl = document.getElementById(`cfgText_${i}`);
-        const costEl = document.getElementById(`cfgCost_${i}`);
-
-        hintsArr.push({
-            id: i,
-            title: titleEl ? titleEl.value.trim() || `Hinweis ${i}` : `Hinweis ${i}`,
-            text: textEl ? textEl.value.trim() : '',
-            cost: costEl ? Math.max(0, parseInt(costEl.value) || 0) : 1
-        });
-    }
-
-    return {
-        targetTerm: targetTermVal,
-        bonusHintText: bonusHintVal,
-        hints: hintsArr
-    };
-}
-
-function saveEditorRoundDraft() {
-    if (!modConfigModal || modConfigModal.classList.contains('hidden')) return;
-
-    const configData = getEditorConfig();
-    rounds[editingRoundIndex] = configData;
-    socket.emit('tipit-save-round-draft', {
-        roundIndex: editingRoundIndex,
-        configData
-    });
-}
-
-function saveConfigModal() {
-    const configData = getEditorConfig();
-    rounds[editingRoundIndex] = configData;
-
-    socket.emit('tipit-save-and-activate-round', {
-        roundIndex: editingRoundIndex,
-        configData
-    });
-
-    closeConfigModal();
-}
-
-function toggleBonusHint() {
-    if (isModerator) {
-        socket.emit('tipit-toggle-bonus', !bonusHintRevealed);
-    }
-}
-
-function updateBonusHintUI() {
-    const bonusHintTextEl = document.getElementById('bonus-hint-text');
-    const bonusCard = document.getElementById('bonus-hint-card');
-    const bonusHintLabel = document.getElementById('bonus-hint-label');
-
-    if (bonusCard) {
-        bonusCard.classList.toggle('bg-gray-700/60', !bonusHintRevealed);
-        bonusCard.classList.toggle('border-gray-600/60', !bonusHintRevealed);
-        bonusCard.classList.toggle('bg-gradient-to-r', bonusHintRevealed);
-        bonusCard.classList.toggle('from-amber-500/20', bonusHintRevealed);
-        bonusCard.classList.toggle('via-yellow-500/10', bonusHintRevealed);
-        bonusCard.classList.toggle('to-amber-500/20', bonusHintRevealed);
-        bonusCard.classList.toggle('border-2', bonusHintRevealed);
-        bonusCard.classList.toggle('border-yellow-500/60', bonusHintRevealed);
-    }
-
-    if (bonusHintLabel) {
-        bonusHintLabel.classList.toggle('text-gray-300', !bonusHintRevealed);
-        bonusHintLabel.classList.toggle('text-yellow-400', bonusHintRevealed);
-    }
-
-    if (bonusHintTextEl) {
-        if (bonusHintRevealed) {
-            bonusHintTextEl.textContent = `Bonushinweis: ${bonusHintText}`;
-            bonusHintTextEl.classList.remove('italic', 'text-gray-300');
-            bonusHintTextEl.classList.add('text-yellow-200', 'font-bold');
-        } else {
-            bonusHintTextEl.textContent = "Verdeckt";
-            bonusHintTextEl.classList.add('italic', 'text-gray-300');
-            bonusHintTextEl.classList.remove('text-yellow-200', 'font-bold');
-        }
-    }
-
-    if (isModerator && bonusCard) {
-        const btn = bonusCard.querySelector('#revealBonusBtn');
-        if (btn) {
-            btn.textContent = bonusHintRevealed ? '🙈 Verbergen' : '👁️ Für alle aufdecken';
-        }
-    }
-}
-
-function updateModeratorTargetTerm() {
-    if (!moderatorTargetTerm) return;
-
-    moderatorTargetTerm.classList.toggle('hidden', !isModerator);
-    if (isModerator) {
-        moderatorTargetTerm.textContent = targetTerm || 'Kein Begriff festgelegt';
-    }
-}
-
-function updateAnswerVisibility() {
-    if (toggleAnswersBtn) {
-        toggleAnswersBtn.textContent = answersRevealed ? 'Antworten verbergen' : 'Antworten aufdecken';
-        toggleAnswersBtn.classList.toggle('ring-2', answersRevealed);
-        toggleAnswersBtn.classList.toggle('ring-amber-300', answersRevealed);
-        toggleAnswersBtn.classList.toggle('shadow-[0_0_14px_rgba(252,211,77,0.8)]', answersRevealed);
-    }
-}
-
-// Socket Listener für TipIt Status-Updates
-socket.on('tipit-state-update', (state) => {
-    if (!state) return;
-    playerRevealedHints = state.playerRevealedHints || {};
-    globalRevealedHints = new Set(state.globalRevealedHints || []);
-    bonusHintRevealed = !!state.bonusHintRevealed;
-    answersRevealed = !!state.answersRevealed;
-    if (state.targetTerm !== undefined) {
-        targetTerm = state.targetTerm;
-    }
-    if (state.bonusHintText !== undefined) {
-        bonusHintText = state.bonusHintText;
-    }
-    if (Array.isArray(state.hints)) {
-        currentHints = state.hints;
-    }
-    if (Array.isArray(state.rounds)) {
-        rounds = state.rounds;
-    }
-    if (Number.isInteger(state.activeRoundIndex)) {
-        activeRoundIndex = state.activeRoundIndex;
-    }
-
-    updateBonusHintUI();
-    updateModeratorTargetTerm();
-    updateAnswerVisibility();
-    updateRoundNavigation();
-    renderHintList();
-    renderPersonalHints();
-    if (latestPlayers && latestPlayers.length > 0) {
-        updatePlayersUI(latestPlayers);
-    }
+const session = wantsModerator ? null : createPlayerSession(socket, {
+  onJoined() {
+    els.joinView.hidden = true;
+    els.gameView.hidden = false;
+    els.leaveBtn.hidden = false;
+    els.joinError.textContent = '';
+    syncAnswerFromServer = true;
+    render();
+  },
+  onSignedOut(message) {
+    els.gameView.hidden = true;
+    els.joinView.hidden = false;
+    els.leaveBtn.hidden = true;
+    els.joinError.textContent = message || '';
+    if (!els.nameInput.value) els.nameInput.value = session.savedName();
+  }
 });
 
-function renderPersonalHints() {
-    if (isModerator || !playerName || !personalHintsPanel || !personalHintsList) return;
-
-    const hints = playerRevealedHints[playerName] || [];
-    personalHintsList.innerHTML = '';
-    personalHintsPanel.classList.toggle('hidden', hints.length === 0);
-
-    hints.forEach(hintNum => {
-        const hintObj = currentHints.find(hint => hint.id === hintNum);
-        if (!hintObj) return;
-
-        const hintCard = document.createElement('div');
-        hintCard.className = 'min-w-0 rounded-lg border border-teal-500/50 bg-teal-950/80 px-2.5 py-2 text-left text-xs shadow-sm';
-        const color = getHintColor(hintNum);
-        hintCard.style.backgroundColor = color.background;
-        hintCard.style.borderColor = color.border;
-        hintCard.innerHTML = `
-            <div class="mb-0.5 font-bold truncate" style="color: ${color.text}">💡 ${escapeHtml(hintObj.title)}</div>
-            <div class="font-medium leading-snug text-gray-200">${escapeHtml(hintObj.text)}</div>
-        `;
-        personalHintsList.appendChild(hintCard);
-    });
+if (session) {
+  if (!storage.get('bzzr.playerToken')) {
+    els.joinView.hidden = false;
+    els.nameInput.value = session.savedName();
+  }
+  els.joinForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const name = els.nameInput.value.trim();
+    if (!name) {
+      els.joinError.textContent = 'Bitte gib einen Namen ein.';
+      els.nameInput.focus();
+      return;
+    }
+    els.joinBtn.disabled = true;
+    const result = await session.join(name);
+    els.joinBtn.disabled = false;
+    if (!result.ok) els.joinError.textContent = result.error;
+  });
+  els.leaveBtn.addEventListener('click', async () => {
+    await session.leave();
+    toast('Du hast das Spiel verlassen.', 'info');
+  });
 }
 
-// Rendert die 10 Hinweiszeilen in der zentralen Liste
-function renderHintList() {
-    hintsListContainer.innerHTML = '';
+const myId = () => (session ? session.playerId : null);
+const me = () => (state && myId() ? state.players.find((player) => player.id === myId()) : null);
 
-    for (let i = 1; i <= 10; i++) {
-        const isRevealedAny = globalRevealedHints.has(i);
-        const hintObj = currentHints.find(h => h.id === i) || {
-            id: i,
-            title: `Hinweis ${i}`,
-            text: `Tipp ${i}`,
-            cost: [1, 1, 2, 2, 3, 3, 4, 4, 5, 5][i - 1]
-        };
-
-        const hintRow = document.createElement('div');
-        const color = getHintColor(i);
-        
-        let rowClasses = 'border p-2 rounded-lg flex items-center justify-between transition duration-200 select-none ';
-        if (isRevealedAny) {
-            rowClasses += 'opacity-55 grayscale-[35%]';
-        } else {
-            rowClasses += 'hover:brightness-110';
-        }
-
-        if (isModerator && !isRevealedAny) {
-            rowClasses += ' cursor-grab active:cursor-grabbing hover:border-teal-400';
-            hintRow.setAttribute('draggable', 'true');
-
-            hintRow.addEventListener('dragstart', (e) => {
-                e.dataTransfer.setData('text/plain', i.toString());
-                hintRow.classList.add('ring-2', 'ring-teal-400');
-            });
-
-            hintRow.addEventListener('dragend', () => {
-                hintRow.classList.remove('ring-2', 'ring-teal-400');
-            });
-        }
-
-        const receivingPlayerName = Object.entries(playerRevealedHints)
-            .find(([, hintNumbers]) => hintNumbers.includes(i))?.[0];
-        let rightStatusHTML = '';
-        if (isRevealedAny) {
-            rightStatusHTML = `
-                <span class="max-w-24 truncate text-[10px] font-semibold text-gray-200 bg-gray-900/30 border border-white/20 px-2 py-0.5 rounded-md">
-                    ${escapeHtml(receivingPlayerName || 'Aufgedeckt')}
-                </span>
-            `;
-        }
-
-        hintRow.className = rowClasses;
-        hintRow.style.backgroundColor = color.background;
-        hintRow.style.borderColor = color.border;
-        hintRow.innerHTML = `
-            <div class="flex min-w-0 items-center gap-2 overflow-hidden mr-2">
-                <span class="w-5 h-5 rounded-full bg-teal-500/20 text-teal-400 border border-teal-500/40 text-[10px] font-bold flex items-center justify-center shrink-0">
-                    ${i}
-                </span>
-                <span class="text-xs font-semibold truncate" style="color: ${color.text}">${escapeHtml(hintObj.title)}</span>
-            </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-                ${!isRevealedAny ? `
-                    <span class="text-[10px] font-bold text-amber-400 bg-amber-400/10 border border-amber-400/30 px-2 py-0.5 rounded-full flex items-center gap-1">
-                        💰 ${hintObj.cost}
-                    </span>
-                ` : ''}
-                ${rightStatusHTML}
-            </div>
-        `;
-
-        hintsListContainer.appendChild(hintRow);
-    }
+function setupModerator() {
+  document.body.classList.add('is-mod');
+  els.modBadge.hidden = false;
+  els.backLink.href = '/moderator.html';
+  els.backLink.textContent = 'Mod Office';
+  els.joinView.hidden = true;
+  els.gameView.hidden = false;
+  els.toolbar.hidden = false;
+  els.revealBonus.hidden = false;
+  els.targetTerm.hidden = false;
+  els.hintsList.classList.add('mod-cards');
+  // Karten wurden evtl. schon als Spieleransicht gebaut – neu aufbauen.
+  cards.length = 0;
+  els.hintsList.replaceChildren();
+  for (const refs of rows.values()) refs.root.remove();
+  rows.clear();
+  setupModeratorControls();
+  setupConfigEditor();
+  setupImport();
+  render();
 }
 
-function assignHintToPlayer(targetPlayerName, hintIndex) {
-    if (isModerator) {
-        socket.emit('tipit-assign-hint', { playerName: targetPlayerName, hintIndex: hintIndex });
-    }
-}
+trackConnection(socket, els.conn);
 
-// Player Join
-registerPlayerBtn.addEventListener('click', () => {
-    const name = playerNameInput.value.trim();
-    if (name) {
-        playerName = name;
-        localStorage.setItem('playerName', name);
-        const savedTipitCoins = localStorage.getItem('tipitCoins');
-        const startingCoins = savedTipitCoins === null ? 15 : parseInt(savedTipitCoins) || 0;
-        localStorage.setItem('tipitCoins', startingCoins);
-        socket.emit('register-player', { name: playerName, score: startingCoins });
-        nameEntryDiv.classList.add('hidden');
-        gameContainerDiv.classList.remove('hidden');
-    }
+// ------------------------------------------------------------- Antwort
+const sendAnswer = throttle((text) => socket.emit('answer:set', text), 120);
+els.answerInput.addEventListener('input', () => {
+  sendAnswer(els.answerInput.value);
+  const own = me();
+  if (own) {
+    own.answer = els.answerInput.value;
+    const refs = rows.get(own.id);
+    if (refs) updateAnswer(refs, own);
+  }
+});
+els.answerForm.addEventListener('submit', (event) => event.preventDefault());
+
+socket.on('answers:cleared', () => {
+  els.answerInput.value = '';
+  if (state) for (const player of state.players) player.answer = '';
+  if (state) renderPlayers();
 });
 
-// Spielerkarten rendern & auf Slots verteilen
-socket.on('update-players', (updatedPlayers) => {
-    latestPlayers = updatedPlayers;
-    updatePlayersUI(updatedPlayers);
+socket.on('answer', ({ playerId, answer }) => {
+  if (!state) return;
+  const player = state.players.find((entry) => entry.id === playerId);
+  if (!player) return;
+  player.answer = answer;
+  const refs = rows.get(playerId);
+  if (refs) updateAnswer(refs, player); // nur dieses Feld aktualisieren – kein Neuaufbau
 });
 
-socket.on('update-text', ({ name, text }) => {
-    const player = latestPlayers.find(entry => entry.name === name);
-    if (!player) return;
+// --------------------------------------------------------- Kopfbereich
+function renderHead() {
+  const { tipit, rules } = state;
+  els.roundLabel.replaceChildren('Set ', h('b', { text: tipit.roundName || String(tipit.roundNumber) }));
+  if (isModerator) {
+    els.targetTerm.replaceChildren(tipit.targetTerm
+      ? h('span', {}, 'Gesuchter Begriff: ', h('span', { class: 'mark', text: tipit.targetTerm }))
+      : h('span', { class: 'muted', text: 'Kein Begriff festgelegt – unter „Sets bearbeiten“ eintragen.' }));
+    const revealed = tipit.answersRevealed;
+    setText(els.toggleAnswers, revealed ? 'Tipps verbergen' : 'Tipps aufdecken');
+    els.toggleAnswers.setAttribute('aria-pressed', String(revealed));
+    return;
+  }
+  const own = me();
+  els.wallet.hidden = !own;
+  els.myScore.hidden = !own;
+  els.answerForm.hidden = !own;
+  if (!own) return;
+  setNumber(els.myCoins, own.coins);
+  setText(els.myCoinsOf, `von ${rules.startCoins} ${own.coins === 1 && rules.startCoins === 1 ? 'Münze' : 'Münzen'}`);
+  const total = Math.max(rules.startCoins, own.coins);
+  if (els.coinDots.children.length !== total) els.coinDots.replaceChildren(...Array.from({ length: total }, () => h('i')));
+  [...els.coinDots.children].forEach((dot, index) => dot.classList.toggle('spent', index >= own.coins));
+  setNumber(els.myPoints, own.tipitPoints);
 
-    player.text = text;
-
-    // Der eigene Eingabewert ist bereits sichtbar; ein Neurendern würde den Fokus entfernen.
-    if (isModerator || answersRevealed || name !== playerName) {
-        updatePlayersUI(latestPlayers);
-    }
-});
-
-function updatePlayersUI(updatedPlayers) {
-    // Alle Slots leeren
-    SLOT_IDS.forEach(slotId => {
-        const slotEl = document.getElementById(slotId);
-        if (slotEl) slotEl.innerHTML = '';
-    });
-
-    // Maximal 6 Spieler auf die Slots verteilen
-    updatedPlayers.slice(0, 6).forEach((player, index) => {
-        const targetSlotId = SLOT_IDS[index];
-        const slotEl = document.getElementById(targetSlotId);
-
-        if (slotEl) {
-            const card = createPlayerCard(player);
-            slotEl.appendChild(card);
-        }
-
-        if (player.name === playerName) {
-            localStorage.setItem('tipitCoins', player.score);
-        }
-    });
+  if (own.solvedPoints !== null && own.solvedPoints !== undefined) {
+    setText(els.answerNote, `gelöst · +${plural(own.solvedPoints, 'Punkt', 'Punkte')}`);
+    els.answerNote.dataset.tone = 'solved';
+  } else if (tipit.answersRevealed) {
+    setText(els.answerNote, 'aufgedeckt – alle sehen deinen Tipp');
+    els.answerNote.dataset.tone = 'open';
+  } else {
+    setText(els.answerNote, 'nur die Moderation sieht ihn');
+    delete els.answerNote.dataset.tone;
+  }
+  if (syncAnswerFromServer) {
+    syncAnswerFromServer = false;
+    if (document.activeElement !== els.answerInput) els.answerInput.value = own.answer || '';
+  }
 }
 
-function createPlayerCard(player) {
-    const card = document.createElement('div');
-    card.className = 'player-card w-full max-w-[220px] p-3 flex flex-col items-center text-center border border-gray-700/60 relative overflow-hidden transition-all duration-200 shadow-lg';
-    
-    // Farblicher oberer Akzent
-    const topBar = document.createElement('div');
-    topBar.className = 'absolute top-0 left-0 right-0 h-1';
-    topBar.style.backgroundColor = player.color || '#38BDF8';
-    card.appendChild(topBar);
+function renderBonus() {
+  const { bonusRevealed, bonusText } = state.tipit;
+  const justRevealed = bonusRevealed && els.bonusText.textContent !== '' && els.bonusCard.dataset.revealed === 'false';
+  els.bonusCard.dataset.revealed = String(bonusRevealed);
+  if (bonusRevealed) setText(els.bonusText, bonusText || '–');
+  else if (isModerator) setText(els.bonusText, bonusText ? `${bonusText}  (noch verdeckt)` : 'Kein Bonus festgelegt');
+  else setText(els.bonusText, 'noch verdeckt');
+  if (justRevealed) {
+    animate($('.star', els.bonusCard), 'star');
+    animate(els.bonusText, 'rise');
+  }
+  if (isModerator) {
+    setText(els.revealBonus, bonusRevealed ? 'Wieder verdecken' : 'Für alle aufdecken');
+    els.revealBonus.setAttribute('aria-pressed', String(bonusRevealed));
+  }
+}
 
-    const nameEl = document.createElement('h2');
-    nameEl.className = 'text-base font-bold mb-0.5 truncate w-full';
-    nameEl.textContent = player.name;
-    nameEl.style.color = player.color || '#ffffff';
+// --------------------------------------------------------- Hinweiskarten
+const hintById = (uid) => (state ? state.tipit.hints.find((hint) => hint.uid === uid) : null);
+const playerById = (id) => (state ? state.players.find((player) => player.id === id) : null);
 
-    const coinsEl = document.createElement('div');
-    coinsEl.className = 'text-xl font-extrabold my-0.5 text-amber-400 flex items-center justify-center gap-1 select-none';
-    coinsEl.innerHTML = `💰 <span class="text-white">${player.score || 0}</span>`;
+function selectHint(uid) {
+  selectedHintUid = selectedHintUid === uid ? null : uid;
+  renderHints();
+  renderPlayers();
+  renderAssignBar();
+}
 
-    const coinControls = document.createElement('div');
-    coinControls.className = 'flex items-center justify-center gap-1';
-    coinControls.appendChild(coinsEl);
+function showHintText(hint, text) {
+  confirmDialog({
+    title: hint.title,
+    message: text || 'Den Text sieht nur, wer diesen Hinweis bekommt.',
+    actions: [],
+    cancelLabel: 'Schließen'
+  });
+}
 
-    if (isModerator) {
-        coinsEl.classList.add('cursor-pointer', 'hover:scale-110', 'transition-transform');
-        coinsEl.title = 'Linksklick: +1 Münze | Rechtsklick: -1 Münze';
-        
-        coinsEl.onclick = () => socket.emit('add-point-to-player', player.name);
-        coinsEl.oncontextmenu = (e) => {
-            e.preventDefault();
-            socket.emit('subtract-point-from-player', player.name);
-        };
+function createCard(index) {
+  const refs = {
+    price: h('span', { class: 'card-price' }),
+    title: h('h3'),
+    text: h('p', { class: 'card-text' }),
+    foot: h('div', { class: 'card-foot' }),
+    stamp: null,
+    select: null
+  };
+  refs.more = h('button', { type: 'button', class: 'card-more', text: 'mehr', 'aria-label': `mehr zu Hinweis ${index}`, hidden: true });
+  refs.more.addEventListener('click', () => {
+    const hint = state.tipit.hints[index - 1];
+    showHintText(hint, refs.fullText);
+  });
+  refs.root = h('article', { class: 'card' },
+    h('div', { class: 'card-top' }, refs.price), refs.title, refs.text, refs.foot);
 
-        // Drag and drop event listeners for moderator
-        card.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            card.classList.add('ring-2', 'ring-teal-400', 'bg-gray-800');
-        });
+  if (isModerator) {
+    refs.select = h('button', { type: 'button', class: 'card-select' });
+    refs.root.prepend(refs.select);
+    refs.select.addEventListener('click', () => {
+      const hint = state.tipit.hints[index - 1];
+      if (!hint.ownerId) selectHint(hint.uid);
+    });
+    refs.root.addEventListener('dragstart', (event) => {
+      const hint = state.tipit.hints[index - 1];
+      if (hint.ownerId) return event.preventDefault();
+      event.dataTransfer.setData('text/plain', hint.uid);
+      event.dataTransfer.effectAllowed = 'move';
+      refs.root.classList.add('is-dragging');
+    });
+    refs.root.addEventListener('dragend', () => refs.root.classList.remove('is-dragging'));
+  }
+  return refs;
+}
 
-        card.addEventListener('dragleave', () => {
-            card.classList.remove('ring-2', 'ring-teal-400', 'bg-gray-800');
-        });
+function renderHints() {
+  const own = myId();
+  const ownTexts = new Map((state.me ? state.me.hints : []).map((hint) => [hint.uid, hint.text]));
+  state.tipit.hints.forEach((hint) => {
+    let refs = cards[hint.index - 1];
+    if (!refs) {
+      refs = createCard(hint.index);
+      cards[hint.index - 1] = refs;
+      els.hintsList.append(refs.root);
+    }
+    const owner = hint.ownerId ? playerById(hint.ownerId) : null;
+    const mine = !isModerator && Boolean(own) && hint.ownerId === own;
+    const status = mine ? 'mine' : hint.ownerId ? 'taken' : 'free';
+    const text = isModerator ? hint.text : mine ? ownTexts.get(hint.uid) : null;
+    const selected = hint.uid === selectedHintUid;
 
-        card.addEventListener('drop', (e) => {
-            e.preventDefault();
-            card.classList.remove('ring-2', 'ring-teal-400', 'bg-gray-800');
-            const hintIndex = parseInt(e.dataTransfer.getData('text/plain'));
-            if (hintIndex && !isNaN(hintIndex)) {
-                assignHintToPlayer(player.name, hintIndex);
-            }
-        });
+    refs.root.className = `card ${status}${selected ? ' selected' : ''}`;
+    refs.root.dataset.price = priceStep(hint.cost);
+    refs.price.replaceChildren(String(hint.cost), h('i', { 'aria-hidden': 'true' }), h('span', { class: 'sr-only', text: hint.cost === 1 ? ' Münze' : ' Münzen' }));
+    setText(refs.title, hint.title);
+    refs.title.title = hint.title;
+
+    refs.text.hidden = !text;
+    setText(refs.text, text || '');
+    refs.fullText = text || '';
+
+    // Fußzeile: Status bzw. Besitzer
+    const footKey = `${status}|${hint.ownerName || ''}|${owner ? owner.color : ''}`;
+    if (refs.footKey !== footKey) {
+      const changed = refs.footKey !== undefined; // beim ersten Aufbau nichts bewegen
+      refs.footKey = footKey;
+      const parts = [];
+      if (status === 'mine') parts.push(h('span', { class: 'mine-tag', text: 'dein Hinweis' }));
+      else if (status === 'free' && isModerator) parts.push(h('span', { text: 'frei' }));
+      else if (isModerator) parts.push(h('span', { class: 'owner' }, owner ? playerMark(owner.color) : null, h('span', { text: hint.ownerName })));
+      refs.foot.replaceChildren(...parts, refs.more);
+      if (refs.stamp) refs.stamp.remove();
+      refs.stamp = null;
+      // Spieler sehen fremde Hinweise nur als Stempel mit Zeichen und Namen.
+      if (status === 'taken' && !isModerator) {
+        refs.stamp = h('span', { class: 'stamp', 'aria-hidden': 'true' }, owner ? playerMark(owner.color) : null, h('b', { text: hint.ownerName }));
+        refs.root.append(refs.stamp);
+        if (changed) animate(refs.stamp, 'stamp');
+      } else if (changed && status !== 'free') {
+        animate(status === 'mine' ? refs.root : refs.foot, 'pop');
+      }
     }
 
-    card.appendChild(nameEl);
-
-    if (isModerator) {
-        const correctAnswerBtn = document.createElement('button');
-        correctAnswerBtn.className = 'text-base leading-none transition-transform hover:scale-125';
-        correctAnswerBtn.textContent = '⭐';
-        correctAnswerBtn.title = 'Richtige Antwort: +20 Gold';
-        correctAnswerBtn.addEventListener('click', () => {
-            socket.emit('tipit-correct-answer', player.name);
-        });
-        coinControls.appendChild(correctAnswerBtn);
+    const label = status === 'mine'
+      ? `Hinweis ${hint.index}: ${hint.title} – dein Hinweis`
+      : status === 'taken'
+        ? `Hinweis ${hint.index}: ${hint.title} – vergeben an ${hint.ownerName}`
+        : `Hinweis ${hint.index}: ${hint.title}, kostet ${plural(hint.cost, 'Münze', 'Münzen')}`;
+    refs.root.setAttribute('aria-label', label);
+    if (refs.select) {
+      refs.select.disabled = Boolean(hint.ownerId);
+      refs.select.setAttribute('aria-pressed', String(selected));
+      refs.select.setAttribute('aria-label', hint.ownerId ? label : `${label} – zum Vergeben auswählen`);
+      refs.root.draggable = !hint.ownerId;
     }
+  });
+  if (selectedHintUid && !state.tipit.hints.some((hint) => hint.uid === selectedHintUid && !hint.ownerId)) selectedHintUid = null;
+  requestAnimationFrame(measureClipping);
+}
 
-    card.appendChild(coinControls);
+// Feste Kartenhöhe: Wo der Text nicht ganz passt, wird er ausgeblendet und „mehr“ erscheint.
+function measureClipping() {
+  // Erst alles messen, dann alles ändern – sonst rechnet der Browser das Layout pro Karte neu.
+  const measured = cards.filter(Boolean).map((refs) => ({
+    refs,
+    clipped: !refs.text.hidden && refs.text.scrollHeight > refs.text.clientHeight + 1,
+    titleClipped: refs.title.scrollHeight > refs.title.clientHeight + 1
+  }));
+  for (const { refs, clipped, titleClipped } of measured) {
+    refs.text.classList.toggle('is-clipped', clipped);
+    refs.more.hidden = !(clipped || titleClipped);
+  }
+}
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(measureClipping, 120);
+});
 
-    const isOwnPlayer = playerName && player.name === playerName;
-    if (isOwnPlayer) {
-        const answerWrapper = document.createElement('div');
-        answerWrapper.className = 'relative w-full mt-2';
-        const answerInput = document.createElement('input');
-        answerInput.type = 'text';
-        answerInput.placeholder = 'Deine Antwort...';
-        answerInput.value = player.text || '';
-        answerInput.className = 'w-full p-2 pr-8 rounded-lg bg-gray-700 border border-gray-600 text-white text-xs text-center focus:outline-none focus:ring-2 focus:ring-teal-400';
-        answerInput.addEventListener('input', () => {
-            socket.emit('player-typing', answerInput.value);
-        });
-        answerWrapper.appendChild(answerInput);
-        if (answersRevealed) {
-            const eyeIndicator = document.createElement('span');
-            eyeIndicator.className = 'pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-sm';
-            eyeIndicator.textContent = '👁';
-            answerWrapper.appendChild(eyeIndicator);
-        }
-        card.appendChild(answerWrapper);
-    } else if (isModerator || answersRevealed) {
-        const answerWrapper = document.createElement('div');
-        answerWrapper.className = 'relative w-full mt-2';
-        const answerDisplay = document.createElement('div');
-        answerDisplay.className = 'w-full min-h-9 p-2 pr-8 rounded-lg bg-gray-900/70 border border-gray-700 text-xs text-gray-200 text-center break-words';
-        answerDisplay.textContent = player.text || '';
-        answerWrapper.appendChild(answerDisplay);
-        if (answersRevealed) {
-            const eyeIndicator = document.createElement('span');
-            eyeIndicator.className = 'pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-sm';
-            eyeIndicator.textContent = '👁';
-            answerWrapper.appendChild(eyeIndicator);
-        }
-        card.appendChild(answerWrapper);
+// --------------------------------------------------------- Spielerzeilen
+function assignCheck(player) {
+  const hint = hintById(selectedHintUid);
+  if (!hint) return null;
+  if (hint.ownerId) return { ok: false, reason: 'bereits vergeben' };
+  if (player.solvedPoints !== null && player.solvedPoints !== undefined) return { ok: false, reason: 'hat schon gelöst' };
+  if (player.hints.length >= state.rules.maxHints) return { ok: false, reason: `${state.rules.maxHints} von ${state.rules.maxHints} Hinweisen` };
+  if (player.coins < hint.cost) return { ok: false, reason: `zu wenig Münzen (${player.coins} von ${hint.cost})` };
+  return { ok: true, hint };
+}
+
+function assign(playerId, hintUid) {
+  selectedHintUid = null;
+  renderAssignBar();
+  return act('tipit:assign', { playerId, hintUid });
+}
+
+async function undoAssignment(player, hint) {
+  const full = hintById(hint.uid);
+  const cost = full ? full.cost : 0;
+  const choice = await confirmDialog({
+    title: 'Hinweis zurücknehmen?',
+    message: `Hinweis „${hint.title}“ wird ${player.name} wieder weggenommen.`,
+    details: [`${player.name} bekommt ${plural(cost, 'Münze', 'Münzen')} zurück.`, 'Der Hinweis ist danach wieder frei.'],
+    actions: [{ id: 'undo', label: 'Zurücknehmen', variant: 'danger' }]
+  });
+  if (choice === 'undo') act('tipit:unassign', hint.uid);
+}
+
+function createRow(player) {
+  const isOwn = player.id === myId();
+  const refs = {
+    isOwn,
+    markSlot: h('span', { class: 'mark-slot' }),
+    name: h('span', { class: 'pl-name' }),
+    coins: h('b'),
+    points: h('b'),
+    tokens: h('div', { class: 'tokens' }),
+    answer: h('p', { class: 'pl-ans' }),
+    actions: h('div', { class: 'pl-actions' })
+  };
+  let coinBox = refs.coins;
+  if (isModerator) {
+    refs.minus = h('button', { type: 'button', text: '−', onclick: () => act('player:adjust', { playerId: player.id, field: 'coins', delta: -1 }) });
+    refs.plus = h('button', { type: 'button', text: '+', onclick: () => act('player:adjust', { playerId: player.id, field: 'coins', delta: 1 }) });
+    coinBox = h('span', { class: 'adj' }, refs.minus, refs.coins, refs.plus);
+  }
+  refs.root = h('article', { class: 'pl' },
+    h('div', { class: 'pl-top' }, refs.markSlot, refs.name,
+      h('span', { class: 'pl-num' }, coinBox, h('span', { text: 'Münzen' })),
+      h('span', { class: 'pl-num' }, refs.points, h('span', { text: 'Punkte' }))),
+    refs.tokens, refs.answer, refs.actions);
+
+  if (isModerator) {
+    refs.root.addEventListener('dragover', (event) => {
+      event.preventDefault();
+      refs.root.classList.add('is-drop');
+    });
+    refs.root.addEventListener('dragleave', () => refs.root.classList.remove('is-drop'));
+    refs.root.addEventListener('drop', (event) => {
+      event.preventDefault();
+      refs.root.classList.remove('is-drop');
+      const hintUid = event.dataTransfer.getData('text/plain');
+      if (hintUid) assign(player.id, hintUid);
+    });
+  }
+  return refs;
+}
+
+function updateAnswer(refs, player) {
+  const solved = player.solvedPoints !== null && player.solvedPoints !== undefined;
+  const parts = [];
+  if (!player.online) parts.push('offline');
+  else if (solved) parts.push(h('span', { class: 'solved-tag', text: `gelöst · +${plural(player.solvedPoints, 'Punkt', 'Punkte')}` }));
+  if (refs.isOwn && !isModerator) {
+    if (!solved) parts.push(player.answer ? h('span', {}, 'dein Tipp: ', h('b', { text: `„${player.answer}“` })) : 'noch kein Tipp');
+  } else if (typeof player.answer === 'string') {
+    if (!solved || isModerator) {
+      if (parts.length) parts.push(' · ');
+      parts.push(player.answer ? h('span', {}, 'Tipp: ', h('b', { text: `„${player.answer}“` })) : 'noch kein Tipp');
+    }
+  } else if (!solved && player.online) {
+    parts.push('Tipp verdeckt');
+  }
+  refs.answer.replaceChildren(...parts);
+}
+
+function updateRow(refs, player) {
+  const solved = player.solvedPoints !== null && player.solvedPoints !== undefined;
+  const justSolved = solved && refs.wasSolved === false;
+  refs.wasSolved = solved;
+  if (refs.color !== player.color) {
+    refs.color = player.color;
+    refs.markSlot.replaceChildren(playerMark(player.color));
+  }
+  refs.name.replaceChildren(player.name, refs.isOwn && !isModerator ? h('small', { text: 'du' }) : '');
+  refs.name.title = player.name;
+  setNumber(refs.coins, player.coins);
+  setNumber(refs.points, player.tipitPoints);
+  refs.root.classList.toggle('is-offline', !player.online);
+  refs.root.classList.toggle('is-solved', solved);
+  if (refs.minus) {
+    refs.minus.disabled = player.coins <= 0;
+    refs.minus.setAttribute('aria-label', `${player.name}: 1 Münze abziehen`);
+    refs.plus.setAttribute('aria-label', `${player.name}: 1 Münze hinzufügen`);
+  }
+
+  // Hinweis-Marken (2 Plätze)
+  const costOf = (hint) => (hintById(hint.uid) || { cost: 1 }).cost;
+  const priceOf = (hint) => priceStep(costOf(hint));
+  const tokenKey = JSON.stringify(player.hints.map((hint) => [hint, costOf(hint)])) + isModerator;
+  if (refs.tokenKey !== tokenKey) {
+    const before = refs.tokenUids; // undefined beim ersten Aufbau
+    refs.tokenKey = tokenKey;
+    refs.tokenUids = new Set(player.hints.map((hint) => hint.uid));
+    const tokens = [];
+    for (let slot = 0; slot < state.rules.maxHints; slot += 1) {
+      const hint = player.hints[slot];
+      if (!hint) {
+        tokens.push(h('span', { class: 'token empty', text: 'frei' }));
+      } else if (isModerator) {
+        tokens.push(h('button', {
+          type: 'button',
+          class: 'token',
+          dataset: { price: priceOf(hint) },
+          title: 'Zurücknehmen',
+          'aria-label': `Hinweis ${hint.index} „${hint.title}“ von ${player.name} zurücknehmen`,
+          onclick: () => undoAssignment(player, hint)
+        }, h('b', { text: costOf(hint) }), h('span', { text: hint.title }), h('span', { class: 'x', text: '×', 'aria-hidden': 'true' })));
+      } else {
+        tokens.push(h('span', { class: 'token', dataset: { price: priceOf(hint) } }, h('b', { text: costOf(hint) }), h('span', { text: hint.title })));
+      }
+    }
+    refs.tokens.replaceChildren(...tokens);
+    if (before) player.hints.forEach((hint, slot) => { if (!before.has(hint.uid)) animate(tokens[slot], 'pop'); });
+  }
+  updateAnswer(refs, player);
+  if (justSolved) animate($('.solved-tag', refs.answer), 'pop');
+
+  if (isModerator) {
+    const actions = [];
+    const check = selectedHintUid && !solved ? assignCheck(player) : null;
+    if (check && check.ok) {
+      actions.push(h('button', {
+        type: 'button',
+        class: 'btn btn-sm give',
+        text: 'Hinweis geben',
+        onclick: () => assign(player.id, check.hint.uid)
+      }));
+    } else if (check) {
+      actions.push(h('span', { class: 'pl-reason', text: `Nicht möglich: ${check.reason}` }));
+    }
+    if (solved) {
+      actions.push(h('button', { type: 'button', class: 'btn-quiet', text: 'Wertung zurücknehmen', onclick: () => undoCorrect(player) }));
     } else {
-        const hiddenAnswer = document.createElement('div');
-        hiddenAnswer.className = 'w-full h-9 mt-2 rounded-lg bg-gray-900/50 border border-gray-800';
-        hiddenAnswer.setAttribute('aria-hidden', 'true');
-        card.appendChild(hiddenAnswer);
+      actions.push(h('button', {
+        type: 'button',
+        class: 'btn btn-sm right',
+        text: `Richtig · +${plural(player.coins, 'Punkt', 'Punkte')}`,
+        onclick: () => act('tipit:correct', player.id)
+      }));
     }
-
-    // Auf der Karte stehen nur die Titel; der Tipp-Text wird privat am unteren Rand angezeigt.
-    const hints = playerRevealedHints[player.name] || [];
-    const hintsContainer = document.createElement('div');
-    hintsContainer.className = 'w-full mt-2 pt-2 border-t border-gray-700/60 flex flex-col gap-1.5 text-left';
-
-    for (let slotIndex = 0; slotIndex < 2; slotIndex++) {
-        const hintNum = hints[slotIndex];
-        const hintBadge = document.createElement('div');
-        hintBadge.className = 'h-8 bg-teal-950/80 border border-teal-500/50 text-teal-200 text-xs px-2 py-1.5 rounded-lg shadow-sm flex items-center';
-
-        if (hintNum) {
-            const hintObj = currentHints.find(h => h.id === hintNum);
-            const title = hintObj ? hintObj.title : `Hinweis ${hintNum}`;
-            const color = getHintColor(hintNum);
-            hintBadge.style.backgroundColor = color.background;
-            hintBadge.style.borderColor = color.border;
-
-            hintBadge.innerHTML = `
-                <div class="min-w-0 w-full font-bold text-[11px] flex items-center gap-1" style="color: ${color.text}">
-                    <span class="shrink-0">💡</span> <span class="min-w-0 truncate">${escapeHtml(title)}</span>
-                </div>
-            `;
-        } else {
-            hintBadge.classList.add('border-gray-800', 'bg-gray-900/30');
-            hintBadge.classList.remove('border-teal-500/50', 'bg-teal-950/80');
-        }
-
-        hintsContainer.appendChild(hintBadge);
+    // Nur neu aufbauen, wenn sich etwas geändert hat (Fokus bleibt sonst erhalten).
+    const key = actions.map((node) => node.textContent).join('|');
+    if (refs.actionsKey !== key) {
+      refs.actionsKey = key;
+      refs.actions.replaceChildren(...actions);
     }
-
-    card.appendChild(hintsContainer);
-
-    return card;
+  }
 }
 
-// Server Connection Handling
-socket.on('disconnect', () => {
-    if (tipitStatus) {
-        tipitStatus.textContent = 'Verbindung getrennt. Reconnect...';
+async function undoCorrect(player) {
+  const choice = await confirmDialog({
+    title: 'Wertung zurücknehmen?',
+    message: `${player.name} verliert die ${plural(player.solvedPoints, 'Punkt', 'Punkte')} aus diesem Set wieder.`,
+    actions: [{ id: 'undo', label: 'Zurücknehmen', variant: 'danger' }]
+  });
+  if (choice === 'undo') act('tipit:uncorrect', player.id);
+}
+
+function renderPlayers() {
+  const ids = new Set(state.players.map((player) => player.id));
+  for (const [id, refs] of rows) {
+    if (!ids.has(id)) {
+      refs.root.remove();
+      rows.delete(id);
     }
+  }
+  // Eigene Zeile zuerst, danach in Beitrittsreihenfolge.
+  const ordered = [...state.players].sort((a, b) => (b.id === myId()) - (a.id === myId()));
+  ordered.forEach((player, index) => {
+    let refs = rows.get(player.id);
+    if (refs && refs.isOwn !== (player.id === myId())) {
+      refs.root.remove();
+      refs = null;
+    }
+    if (!refs) {
+      refs = createRow(player);
+      rows.set(player.id, refs);
+    }
+    updateRow(refs, player);
+    // Nur verschieben, wenn nötig – so bleibt der Fokus erhalten.
+    if (els.playersList.children[index] !== refs.root) els.playersList.insertBefore(refs.root, els.playersList.children[index] || null);
+  });
+  els.noPlayers.hidden = state.players.length > 0;
+}
+
+function renderAssignBar() {
+  if (!isModerator) return;
+  const hint = hintById(selectedHintUid);
+  els.assignBar.hidden = !hint;
+  if (hint) setText(els.assignText, `„${hint.title}“ ausgewählt – beim Spieler auf „Hinweis geben“ tippen oder die Karte hinüberziehen.`);
+}
+
+function render() {
+  if (!state) return;
+  renderHead();
+  renderBonus();
+  renderHints();
+  renderPlayers();
+  renderAssignBar();
+  if (isModerator) refreshEditorPurchases();
+}
+
+socket.on('state', (next) => {
+  state = next;
+  render();
 });
 
-socket.on('connect', () => {
-    if (isModerator) {
-        socket.emit('register-moderator');
-    } else if (playerName) {
-        const savedTipitCoins = localStorage.getItem('tipitCoins');
-        const coins = savedTipitCoins === null ? 15 : parseInt(savedTipitCoins) || 0;
-        socket.emit('register-player', { name: playerName, score: coins });
+// ------------------------------------------------- Moderator-Steuerung
+function setupModeratorControls() {
+  els.revealBonus.addEventListener('click', () => act('tipit:bonus', !state.tipit.bonusRevealed));
+  els.toggleAnswers.addEventListener('click', () => act('tipit:answers', !state.tipit.answersRevealed));
+  els.assignCancel.addEventListener('click', () => selectHint(null));
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && selectedHintUid && $('#configModal').hidden && $('#importModal').hidden) selectHint(null);
+  });
+
+  els.resetRound.addEventListener('click', async () => {
+    const choice = await confirmDialog({
+      title: 'Runde neu starten?',
+      message: 'Das aktuelle Set beginnt für alle von vorn.',
+      details: [
+        `Alle haben wieder ${state.rules.startCoins} Münzen, alle Hinweise sind wieder frei.`,
+        'Bonus und Tipps werden verdeckt, die Tipps geleert.',
+        'Bereits vergebene Punkte bleiben bestehen.'
+      ],
+      actions: [{ id: 'reset', label: 'Neu starten', variant: 'danger' }]
+    });
+    if (choice === 'reset') act('tipit:reset-round', undefined, 'Die Runde beginnt von vorn.');
+  });
+
+  els.resetPoints.addEventListener('click', async () => {
+    const choice = await confirmDialog({
+      title: 'TipIt-Punkte zurücksetzen?',
+      message: 'Alle Spieler stehen danach wieder bei 0 Punkten. Die Buzzer-Punkte bleiben unberührt.',
+      actions: [{ id: 'reset', label: 'Punkte zurücksetzen', variant: 'danger' }]
+    });
+    if (choice === 'reset') act('tipit:reset-points', undefined, 'Alle TipIt-Punkte stehen wieder auf 0.');
+  });
+}
+
+// ---------------------------------------------------------- Dialoge
+function setupModal(modal, close) {
+  modal.addEventListener('mousedown', (event) => { if (event.target === modal) close(); });
+  modal.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close();
+    } else {
+      trapFocus(modal, event);
     }
-    if (tipitStatus) {
-        tipitStatus.textContent = '';
+  });
+}
+
+// -------------------------------------------------------- Set-Editor
+let roundsData = null; // { revision, activeRoundId, rounds }
+const editor = { roundId: null, revision: null, baseline: null, pendingSelectId: null, opener: null };
+
+function setupConfigEditor() {
+  els.configModal = $('#configModal');
+  Object.assign(els, {
+    setSelect: $('#setSelect'),
+    newSet: $('#newSetBtn'),
+    deleteSet: $('#deleteSetBtn'),
+    setStatus: $('#setStatus'),
+    cfgName: $('#cfgName'),
+    cfgTarget: $('#cfgTargetTerm'),
+    cfgBonus: $('#cfgBonusHint'),
+    cfgHints: $('#cfgHintsContainer'),
+    dirty: $('#dirtyIndicator'),
+    closeConfig: $('#closeConfigBtn'),
+    cancelConfig: $('#cancelConfigBtn'),
+    saveConfig: $('#saveConfigBtn'),
+    activateConfig: $('#activateConfigBtn')
+  });
+
+  // 10 feste Eingabezeilen (einmalig erzeugt)
+  editor.rows = Array.from({ length: 10 }, (_, i) => {
+    const index = i + 1;
+    const title = h('input', { type: 'text', class: 'field field-strong', maxlength: '60', placeholder: 'Titel', 'aria-label': `Hinweis ${index}: Titel`, autocomplete: 'off' });
+    const text = h('input', { type: 'text', class: 'field', maxlength: '300', placeholder: 'Text des Hinweises …', 'aria-label': `Hinweis ${index}: Text`, autocomplete: 'off' });
+    const cost = h('input', { type: 'number', class: 'field', min: '0', max: '99', step: '1', inputmode: 'numeric', 'aria-label': `Hinweis ${index}: Preis in Münzen` });
+    const owner = h('p', { class: 'owner-note', hidden: true });
+    els.cfgHints.append(h('div', { class: 'hint-row' },
+      h('span', { class: 'card-num', text: index, 'aria-hidden': 'true' }),
+      h('div', { class: 'title-cell' }, title),
+      h('div', { class: 'text-cell' }, text),
+      h('div', { class: 'cost' }, cost),
+      owner));
+    return { title, text, cost, owner };
+  });
+
+  els.openConfig.addEventListener('click', () => openEditor(els.openConfig));
+  els.closeConfig.addEventListener('click', () => closeEditor());
+  els.cancelConfig.addEventListener('click', () => closeEditor());
+  setupModal(els.configModal, () => closeEditor());
+  els.configModal.addEventListener('input', updateDirty);
+  els.setSelect.addEventListener('change', async () => {
+    const target = els.setSelect.value;
+    els.setSelect.value = editor.roundId;
+    if (await confirmDiscard()) loadRound(target);
+  });
+  els.newSet.addEventListener('click', async () => {
+    if (!(await confirmDiscard())) return;
+    const result = await act('tipit:round-create', undefined, 'Neues Set angelegt.');
+    if (result.ok) {
+      editor.pendingSelectId = result.roundId;
+      selectPendingRound();
     }
+  });
+  els.deleteSet.addEventListener('click', deleteCurrentRound);
+  els.saveConfig.addEventListener('click', () => saveCurrentRound());
+  els.activateConfig.addEventListener('click', activateCurrentRound);
+}
+
+socket.on('tipit:rounds', (data) => {
+  roundsData = data;
+  if (!isModerator || !els.configModal || els.configModal.hidden) return;
+  renderSetSelect();
+  if (selectPendingRound()) return;
+  const round = currentRound();
+  if (!round) {
+    toast('Das bearbeitete Set wurde gelöscht.', 'info');
+    loadRound(roundsData.activeRoundId);
+  } else if (round.revision !== editor.revision && !isDirty()) {
+    loadRound(round.id); // anderswo gespeichert, hier unverändert → aktuellen Stand übernehmen
+  } else {
+    updateEditorMeta();
+  }
 });
 
-socket.on('tipit-coins-reset', (coins) => {
-    localStorage.setItem('tipitCoins', coins);
+const currentRound = () => (roundsData ? roundsData.rounds.find((round) => round.id === editor.roundId) : null);
+
+function selectPendingRound() {
+  if (!editor.pendingSelectId || !roundsData) return false;
+  if (!roundsData.rounds.some((round) => round.id === editor.pendingSelectId)) return false;
+  const id = editor.pendingSelectId;
+  editor.pendingSelectId = null;
+  loadRound(id);
+  return true;
+}
+
+function formData() {
+  return {
+    name: els.cfgName.value.trim(),
+    targetTerm: els.cfgTarget.value.trim(),
+    bonusHintText: els.cfgBonus.value.trim(),
+    hints: editor.rows.map((row, index) => ({
+      uid: currentRound() ? currentRound().hints[index].uid : null,
+      title: row.title.value.trim(),
+      text: row.text.value.trim(),
+      cost: row.cost.value === '' ? NaN : Number(row.cost.value)
+    }))
+  };
+}
+
+// Vor dem Verlassen der Seite warnen, wenn im Editor etwas ungespeichert ist.
+window.addEventListener('beforeunload', (event) => {
+  if (els.configModal && !els.configModal.hidden && isDirty()) event.preventDefault();
 });
+
+const isDirty = () => editor.baseline !== null && JSON.stringify(formData()) !== editor.baseline;
+
+function updateDirty() {
+  if (els.dirty) els.dirty.hidden = !isDirty();
+}
+
+function renderSetSelect() {
+  els.setSelect.replaceChildren(...roundsData.rounds.map((round, index) => h('option', {
+    value: round.id,
+    text: `${index + 1}. ${round.label}${round.id === roundsData.activeRoundId ? '  · läuft gerade' : ''}`
+  })));
+  els.setSelect.value = editor.roundId;
+}
+
+function loadRound(roundId) {
+  const round = roundsData.rounds.find((entry) => entry.id === roundId) || roundsData.rounds[0];
+  editor.roundId = round.id;
+  editor.revision = round.revision;
+  els.cfgName.value = round.name;
+  els.cfgName.placeholder = `leer: Spieler sehen „Set ${roundsData.rounds.indexOf(round) + 1}“`;
+  els.cfgTarget.value = round.targetTerm;
+  els.cfgBonus.value = round.bonusHintText;
+  round.hints.forEach((hint, index) => {
+    const row = editor.rows[index];
+    row.title.value = hint.title;
+    row.text.value = hint.text;
+    row.cost.value = hint.cost;
+  });
+  editor.baseline = JSON.stringify(formData());
+  renderSetSelect();
+  updateEditorMeta();
+  updateDirty();
+}
+
+function updateEditorMeta() {
+  const round = currentRound();
+  if (!round) return;
+  const isActive = round.id === roundsData.activeRoundId;
+  els.activateConfig.hidden = isActive;
+  els.saveConfig.textContent = isActive ? 'Speichern (sofort live)' : 'Speichern';
+  els.deleteSet.disabled = isActive || roundsData.rounds.length <= 1;
+  els.deleteSet.title = isActive ? 'Das laufende Set kann nicht gelöscht werden' : 'Dieses Set löschen';
+  setText(els.setStatus, isActive
+    ? 'Dieses Set läuft gerade. Gespeicherte Änderungen sehen alle sofort – vergebene Hinweise bleiben erhalten.'
+    : 'Dieses Set läuft nicht. Änderungen wirken erst, wenn du es als Runde startest.');
+  els.setStatus.dataset.active = String(isActive);
+  refreshEditorPurchases();
+}
+
+// Zeigt im Editor an, welche Hinweise des laufenden Sets schon vergeben sind.
+function refreshEditorPurchases() {
+  if (!editor.rows || !roundsData || !state) return;
+  const isActive = editor.roundId === roundsData.activeRoundId;
+  editor.rows.forEach((row, index) => {
+    const hint = state.tipit.hints[index];
+    const owner = isActive && hint && hint.ownerName;
+    row.owner.hidden = !owner;
+    if (owner) setText(row.owner, `vergeben an ${owner}`);
+  });
+}
+
+function openEditor(opener) {
+  if (!roundsData) {
+    toast('Sets werden noch geladen …', 'info');
+    return;
+  }
+  editor.opener = opener;
+  loadRound(roundsData.activeRoundId);
+  els.configModal.hidden = false;
+  els.setSelect.focus();
+}
+
+async function confirmDiscard() {
+  if (!isDirty()) return true;
+  const choice = await confirmDialog({
+    title: 'Ungespeicherte Änderungen verwerfen?',
+    message: 'Du hast Änderungen an diesem Set noch nicht gespeichert.',
+    actions: [
+      { id: 'discard', label: 'Verwerfen', variant: 'danger' },
+      { id: 'save', label: 'Speichern', variant: 'primary' }
+    ],
+    cancelLabel: 'Weiter bearbeiten'
+  });
+  if (choice === 'save') return saveCurrentRound();
+  return choice === 'discard';
+}
+
+async function closeEditor() {
+  if (!(await confirmDiscard())) return;
+  editor.baseline = null;
+  els.configModal.hidden = true;
+  if (editor.opener) editor.opener.focus();
+}
+
+async function saveCurrentRound() {
+  const round = currentRound();
+  if (!round) return false;
+  const data = formData();
+  const invalid = data.hints.findIndex((hint) => !Number.isInteger(hint.cost) || hint.cost < 0 || hint.cost > 99);
+  if (invalid !== -1) {
+    toast(`Hinweis ${invalid + 1}: Der Preis muss eine ganze Zahl von 0 bis 99 sein.`, 'error');
+    editor.rows[invalid].cost.focus();
+    return false;
+  }
+  if (!isDirty()) return true;
+
+  const result = await request(socket, 'tipit:round-save', { roundId: round.id, revision: editor.revision, data });
+  if (!result.ok) {
+    if (result.code === 'conflict') {
+      const choice = await confirmDialog({
+        title: 'Set wurde zwischenzeitlich geändert',
+        message: 'Jemand hat dieses Set an anderer Stelle gespeichert. Deine Änderungen würden diese überschreiben.',
+        actions: [{ id: 'reload', label: 'Neuesten Stand laden', variant: 'primary' }],
+        cancelLabel: 'Weiter bearbeiten'
+      });
+      if (choice === 'reload') loadRound(round.id);
+    } else {
+      report(result);
+    }
+    return false;
+  }
+  editor.revision = result.revision;
+  editor.baseline = JSON.stringify(data);
+  updateDirty();
+  toast('Set gespeichert.', 'success');
+  if (result.changedPurchased && result.changedPurchased.length) {
+    const list = result.changedPurchased.map((entry) => `${entry.index} (${entry.owner})`).join(', ');
+    toast(`Schon vergebene Hinweise geändert: ${list}. Die Besitzer sehen ab sofort den neuen Text.`, 'info', 7000);
+  }
+  return true;
+}
+
+async function activateCurrentRound() {
+  const round = currentRound();
+  if (!round) return;
+  const choice = await confirmDialog({
+    title: `„${round.label}“ als Runde starten?`,
+    message: 'Das Set wird gespeichert und ersetzt die laufende Runde.',
+    details: [
+      `Alle Spieler starten mit ${state.rules.startCoins} Münzen, alle Hinweise sind frei.`,
+      'Bonus und Tipps werden verdeckt, die Tipps geleert.',
+      'Die TipIt-Punkte bleiben bestehen.'
+    ],
+    actions: [{ id: 'start', label: 'Runde starten', variant: 'primary' }]
+  });
+  if (choice !== 'start') return;
+  if (!(await saveCurrentRound())) return;
+  const result = await act('tipit:round-activate', round.id, `„${round.label}“ läuft jetzt.`);
+  if (result.ok) {
+    editor.baseline = null;
+    els.configModal.hidden = true;
+    if (editor.opener) editor.opener.focus();
+  }
+}
+
+async function deleteCurrentRound() {
+  const round = currentRound();
+  if (!round) return;
+  const choice = await confirmDialog({
+    title: `„${round.label}“ löschen?`,
+    message: 'Das Set wird dauerhaft gelöscht. Das lässt sich nicht rückgängig machen.',
+    actions: [{ id: 'delete', label: 'Endgültig löschen', variant: 'danger' }]
+  });
+  if (choice !== 'delete') return;
+  const result = await act('tipit:round-delete', round.id, 'Set gelöscht.');
+  if (result.ok) {
+    editor.baseline = null;
+    editor.pendingSelectId = roundsData.activeRoundId;
+  }
+}
+
+// ------------------------------------------------------------ Import
+const importer = { text: null, opener: null };
+
+function setupImport() {
+  Object.assign(els, {
+    importModal: $('#importModal'),
+    importDrop: $('#importDrop'),
+    importFile: $('#importFile'),
+    importFileName: $('#importFileName'),
+    importResult: $('#importResult'),
+    applyImport: $('#applyImportBtn')
+  });
+  const close = () => {
+    els.importModal.hidden = true;
+    if (importer.opener) importer.opener.focus();
+  };
+  els.openImport.addEventListener('click', () => {
+    importer.opener = els.openImport;
+    importer.text = null;
+    els.importFile.value = '';
+    setText(els.importFileName, '.txt-Datei');
+    els.importResult.hidden = true;
+    els.applyImport.disabled = true;
+    setText(els.applyImport, 'Übernehmen');
+    els.importModal.hidden = false;
+    els.importFile.focus();
+  });
+  $('#closeImportBtn').addEventListener('click', close);
+  $('#cancelImportBtn').addEventListener('click', close);
+  setupModal(els.importModal, close);
+
+  els.importFile.addEventListener('change', () => {
+    if (els.importFile.files[0]) readImportFile(els.importFile.files[0]);
+  });
+  els.importDrop.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    els.importDrop.classList.add('is-over');
+  });
+  els.importDrop.addEventListener('dragleave', () => els.importDrop.classList.remove('is-over'));
+  els.importDrop.addEventListener('drop', (event) => {
+    event.preventDefault();
+    els.importDrop.classList.remove('is-over');
+    const file = event.dataTransfer.files[0];
+    if (file) readImportFile(file);
+  });
+
+  els.applyImport.addEventListener('click', async () => {
+    if (!importer.text) return;
+    els.applyImport.disabled = true;
+    const result = await act('tipit:import', { text: importer.text, apply: true });
+    if (result.ok) {
+      toast(`${plural(result.imported, 'Set', 'Sets')} übernommen. Du findest sie unter „Sets bearbeiten“.`, 'success', 5000);
+      close();
+    } else {
+      els.applyImport.disabled = false;
+    }
+  });
+}
+
+async function readImportFile(file) {
+  setText(els.importFileName, file.name);
+  if (file.size > 256 * 1024) {
+    showImportResult({ ok: false, error: 'Die Datei ist zu groß (höchstens 256 KB).' });
+    return;
+  }
+  const text = await file.text();
+  importer.text = text;
+  const result = await request(socket, 'tipit:import', { text });
+  showImportResult(result);
+}
+
+function showImportResult(result) {
+  els.importResult.hidden = false;
+  if (!result.ok) {
+    importer.text = null;
+    els.applyImport.disabled = true;
+    els.importResult.replaceChildren(h('li', {}, h('span', { class: 'err', text: '✕' }), h('span', { text: result.error || 'Die Datei konnte nicht geprüft werden.' })));
+    return;
+  }
+  const items = [
+    ...result.sets.map((set) => h('li', {}, h('span', { class: 'ok', text: '✓', 'aria-label': 'in Ordnung' }),
+      h('span', {}, set.targetTerm, set.name ? h('small', { text: ` – Name: ${set.name}` }) : null))),
+    ...result.errors.map((error) => h('li', {}, h('span', { class: 'err', text: '✕', 'aria-label': 'Fehler' }),
+      h('span', { text: `${error.set ? `${error.set} – ` : ''}${error.line ? `Zeile ${error.line}: ` : ''}${error.message}` })))
+  ];
+  els.importResult.replaceChildren(...items);
+  const count = result.sets.length;
+  els.applyImport.disabled = count === 0 || count > result.free;
+  setText(els.applyImport, count ? `${plural(count, 'Set', 'Sets')} übernehmen` : 'Übernehmen');
+  if (count > result.free) toast(`Es ist nur noch Platz für ${plural(result.free, 'Set', 'Sets')}.`, 'error', 5000);
+}

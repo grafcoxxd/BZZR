@@ -1,16 +1,25 @@
 {
-  "name": "quiz-buzzer",
-  "version": "1.0.0",
-  "description": "",
+  "name": "bzzr",
+  "version": "2.0.0",
+  "description": "BZZR – Echtzeit-Quiz mit Buzzer- und TipIt-Modus (Node.js, Express, Socket.io)",
   "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test --test-concurrency=1 test/",
+    "test:browser": "node --test --test-concurrency=1 e2e/"
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC",
   "dependencies": {
     "express": "^5.1.0",
     "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0",
+    "socket.io-client": "^4.8.1"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=18.17"
   }
 }

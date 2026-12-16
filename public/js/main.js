@@ -1,274 +1,272 @@
-const socket = io();
+// Spielerseite: Buzzer-Modus
+import {
+  $, h, setText, setNumber, connect, request, trackConnection, throttle, toast, setupVolume,
+  play, flash, warmUpEffects, createPlayerSession, storage
+} from './common.js';
+import { LiveAudioPlayer } from './audio-player.js';
+import { playerMark } from './player-marks.js';
+import { createOrbits } from './orbits.js';
 
-// DOM Elemente
-const buzzerBtn = document.getElementById('buzzerBtn');
-const buzzerStatus = document.getElementById('buzzerStatus');
-const buzzerSound = document.getElementById('buzzerSound');
-const correctSound = document.getElementById('correctSound');
-const wrongSound = document.getElementById('wrongSound');
-const answerInput = document.getElementById('answerInput');
-const registerPlayerBtn = document.getElementById('registerPlayerBtn'); 
-const playerNameInput = document.getElementById('playerNameInput');
-const nameEntryDiv = document.getElementById('nameEntry');
-const buzzerSectionDiv = document.getElementById('buzzer-section');
-const questionDisplay = document.getElementById('questionDisplay');
-const tipitLink = document.getElementById('tipitLink');
-const gameVolumeSlider = document.getElementById('gameVolume');
-const liveVolumeSlider = document.getElementById('liveVolume');
+const els = {
+  joinView: $('#joinView'),
+  gameView: $('#gameView'),
+  joinForm: $('#joinForm'),
+  joinBtn: $('#joinBtn'),
+  joinError: $('#joinError'),
+  nameInput: $('#playerNameInput'),
+  leaveBtn: $('#leaveBtn'),
+  question: $('#questionDisplay'),
+  buzzer: $('#buzzerBtn'),
+  buzzerLabel: $('#buzzerLabel'),
+  status: $('#buzzerStatus'),
+  answer: $('#answerInput'),
+  board: $('#board'),
+  image: $('#questionImage'),
+  imageGrey: $('#questionImageGrey'),
+  conn: $('#connStatus'),
+  audioUnlock: $('#audioUnlockBtn'),
+  audioNotice: $('#audioNotice'),
+  sounds: { buzzer: $('#buzzerSound'), correct: $('#correctSound'), wrong: $('#wrongSound') },
+  liveAudio: $('#liveAudio')
+};
 
-const audio = new Audio();
-let playerName = null;
-const PLAYER_SLOT_IDS = ['slot-0', 'slot-1', 'slot-2', 'slot-3', 'slot-4', 'slot-5'];
+const socket = connect();
+let state = null;
+let connected = false;
+let lastPress = 0;
+let syncAnswerFromServer = false; // nach Beitritt/Neuladen die gespeicherte Antwort übernehmen
+const rows = new Map(); // playerId -> { root, mark, color, name, tag, score }
+const orbits = createOrbits();
+orbits.bindSpeed($('#planetSpeed'));
 
-const tipitHintColors = [
-    '#28627a', '#35714a', '#85652c', '#8b4652', '#604181',
-    '#247a73', '#8d5738', '#91495f', '#3e638d', '#4f7831'
-];
-
-if (tipitLink) {
-    const randomColor = tipitHintColors[Math.floor(Math.random() * tipitHintColors.length)];
-    tipitLink.style.backgroundColor = randomColor;
+// Die Planeten kreisen im Spiel um den Buzzer, beim Beitreten um die Namenskarte.
+function showView(view) {
+  els.joinView.hidden = view !== 'join';
+  els.gameView.hidden = view !== 'game';
+  orbits.anchor(view === 'game' ? els.buzzer : els.joinView);
+  if (view === 'game') warmUpEffects($('.buzzer-sun', els.buzzer));
 }
-
-// --- Lautstärke-Steuerung ---
-const updateGameVolume = () => {
-    const vol = parseFloat(gameVolumeSlider.value);
-    buzzerSound.volume = vol;
-    correctSound.volume = vol * 0.6;
-    wrongSound.volume = vol * 0.6;
-    localStorage.setItem('gameVolume', vol);
-};
-
-const updateLiveVolume = () => {
-    const vol = parseFloat(liveVolumeSlider.value);
-    if (audio) {
-        audio.volume = vol;
-    }
-    localStorage.setItem('liveVolume', vol);
-};
-
-gameVolumeSlider.addEventListener('input', updateGameVolume);
-liveVolumeSlider.addEventListener('input', updateLiveVolume);
-
-// --- Initialization & LocalStorage ---
-window.addEventListener('DOMContentLoaded', () => {
-    const savedGameVol = localStorage.getItem('gameVolume');
-    const savedLiveVol = localStorage.getItem('liveVolume');
-    const savedName = localStorage.getItem('playerName');
-
-    if (savedGameVol !== null) {
-        gameVolumeSlider.value = savedGameVol;
-        updateGameVolume();
-    }
-    if (savedLiveVol !== null) {
-        liveVolumeSlider.value = savedLiveVol;
-        updateLiveVolume();
-    }
-    if (savedName) {
-        playerNameInput.value = savedName;
-    }
+setupVolume({
+  gameSlider: $('#gameVolume'),
+  liveSlider: $('#liveVolume'),
+  buzzer: els.sounds.buzzer,
+  correct: els.sounds.correct,
+  wrong: els.sounds.wrong,
+  liveAudio: els.liveAudio
 });
 
-// --- Tastatur-Steuerung (Leertaste) ---
+// ------------------------------------------------------------ Sitzung
+const session = createPlayerSession(socket, {
+  onJoined(result) {
+    showView('game');
+    els.leaveBtn.hidden = false;
+    els.joinError.textContent = '';
+    if (result.rejoined) toast(`Willkommen zurück, ${result.name}!`, 'success');
+    syncAnswerFromServer = true;
+    render();
+  },
+  onSignedOut(message) {
+    showView('join');
+    els.leaveBtn.hidden = true;
+    els.joinError.textContent = message || '';
+    if (!els.nameInput.value) els.nameInput.value = session.savedName();
+  }
+});
+if (!storage.get('bzzr.playerToken')) {
+  showView('join');
+  els.nameInput.value = session.savedName();
+}
+
+els.joinForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const name = els.nameInput.value.trim();
+  if (!name) {
+    els.joinError.textContent = 'Bitte gib einen Namen ein.';
+    els.nameInput.focus();
+    return;
+  }
+  els.joinBtn.disabled = true;
+  const result = await session.join(name);
+  els.joinBtn.disabled = false;
+  if (!result.ok) els.joinError.textContent = result.error;
+  audio.unlock();
+});
+
+els.leaveBtn.addEventListener('click', async () => {
+  await session.leave();
+  toast('Du hast das Spiel verlassen. Deine Punkte sind damit freigegeben.', 'info');
+});
+
+// ------------------------------------------------------------- Buzzer
+function pressBuzzer() {
+  if (!session.playerId || !connected || !state || state.buzzer.locked) return;
+  const now = Date.now();
+  if (now - lastPress < 300) return;
+  lastPress = now;
+  request(socket, 'buzzer:press').then((result) => {
+    if (!result.ok && result.code !== 'locked') toast(result.error, 'error');
+  });
+}
+
+els.buzzer.addEventListener('click', () => {
+  audio.unlock();
+  pressBuzzer();
+});
+
 window.addEventListener('keydown', (event) => {
-    if (event.key === ' ' || event.code === 'Space') {
-        if (document.activeElement === answerInput || document.activeElement === playerNameInput) {
-            return;
-        }
-
-        event.preventDefault();
-
-        if (!buzzerBtn.disabled && playerName) {
-            socket.emit('buzzer-pressed');
-        }
-    }
+  audio.unlock();
+  if (event.code !== 'Space' && event.key !== ' ') return;
+  const target = event.target;
+  const isTyping = target instanceof HTMLTextAreaElement || target.isContentEditable
+    || (target instanceof HTMLInputElement && !['range', 'checkbox', 'radio', 'button'].includes(target.type));
+  if (isTyping || els.gameView.hidden) return;
+  event.preventDefault();
+  if (!event.repeat) pressBuzzer();
 });
 
-registerPlayerBtn.addEventListener('click', () => {
-    const name = playerNameInput.value.trim();
-    if (name) {
-        playerName = name;
-        localStorage.setItem('playerName', name);
-        const savedScore = parseInt(localStorage.getItem('playerScore')) || 0;
-        socket.emit('register-player', { name: playerName, score: savedScore });
-        nameEntryDiv.classList.add('hidden');
-        buzzerSectionDiv.classList.remove('hidden');
-    }
+// ------------------------------------------------------------ Antwort
+const sendAnswer = throttle((text) => socket.emit('answer:set', text), 120);
+els.answer.addEventListener('input', () => sendAnswer(els.answer.value));
+socket.on('answers:cleared', () => {
+  els.answer.value = '';
+  toast('Der Moderator hat alle Antworten geleert.', 'info');
 });
 
-// --- Buzzer Logik ---
-buzzerBtn.addEventListener('click', () => {
-    if (playerName) {
-        socket.emit('buzzer-pressed');
-    }
-});
-
-socket.on('buzzer-locked', (buzzerName) => {
-    buzzerSound.play();
-    buzzerBtn.disabled = true;
-    buzzerBtn.textContent = `${buzzerName}`;
-
-    if (playerName === buzzerName) {
-        document.body.classList.add('animate-flash-white');
-        setTimeout(() => {
-            document.body.classList.remove('animate-flash-white');
-        }, 600);
-
-        buzzerBtn.classList.add('bg-red-600', 'hover:bg-red-600', 'glow-effect');
-    } else {
-        buzzerBtn.classList.add('bg-gray-500', 'hover:bg-gray-600', 'grayscale-filter');
-        buzzerBtn.classList.remove('bg-yellow-500', 'hover:bg-yellow-600');
-    }
-    
-    buzzerStatus.classList.remove('hidden');
-});
-
-socket.on('buzzer-unlocked', () => {
-    buzzerBtn.disabled = false;
-    buzzerBtn.textContent = '';
-    
-    buzzerBtn.classList.remove('bg-gray-500', 'hover:bg-gray-600', 'bg-red-600', 'hover:bg-red-600', 'bg-yellow-500', 'hover:bg-yellow-600', 'bg-teal-500', 'glow-effect', 'grayscale-filter');
-    buzzerBtn.classList.add('bg-red-500', 'hover:bg-red-500');
-    
-    buzzerStatus.textContent = '';
-    buzzerStatus.classList.add('hidden');
-});
-
-// --- Spieler & Punkte Updates ---
-socket.on('update-players', (updatedPlayers) => {
-    PLAYER_SLOT_IDS.forEach((slotId) => {
-        document.getElementById(slotId).innerHTML = '';
-    });
-
-    updatedPlayers.slice(0, 6).forEach((player, index) => {
-        const card = createPlayerCard(player.name, player.score, player.color);
-        document.getElementById(PLAYER_SLOT_IDS[index]).appendChild(card);
-        if (player.name === playerName) {
-            localStorage.setItem('playerScore', player.score);
-        }
-    });
-});
-
-function createPlayerCard(name, score, color) {
-    const card = document.createElement('div');
-    card.className = 'player-card w-full max-w-[220px] p-4 flex flex-col items-center text-center';
-    
-    const nameEl = document.createElement('h2');
-    nameEl.className = 'text-2xl font-bold mb-2';
-    nameEl.textContent = name;
-    nameEl.style.color = color;
-    
-    const scoreEl = document.createElement('p');
-    scoreEl.className = 'text-5xl font-extrabold my-4';
-    scoreEl.textContent = score;
-    scoreEl.style.color = color;
-
-    card.appendChild(scoreEl);
-    card.appendChild(nameEl);
-    return card;
+// ----------------------------------------------------------- Rendering
+function renderRow(player) {
+  let row = rows.get(player.id);
+  if (!row) {
+    const name = h('span');
+    const tag = h('span', { class: 'tag' });
+    const score = h('span', { class: 'score' });
+    const root = h('li', {}, h('span'), h('span', { class: 'name' }, name, tag), score);
+    row = { root, name, tag, score, color: null };
+    rows.set(player.id, row);
+  }
+  if (row.color !== player.color) {
+    row.root.firstChild.replaceWith(playerMark(player.color));
+    row.color = player.color;
+  }
+  const isMe = player.id === session.playerId;
+  setText(row.name, player.name);
+  setText(row.tag, player.online ? (isMe ? 'du' : '') : 'offline');
+  setNumber(row.score, player.score);
+  row.root.classList.toggle('is-offline', !player.online);
+  row.root.classList.toggle('is-winner', state.buzzer.locked && state.buzzer.winnerId === player.id);
+  row.root.title = player.online ? player.name : `${player.name} (offline)`;
+  return row.root;
 }
 
-socket.on('buzzer-question-update', (question) => {
-    questionDisplay.textContent = question || '';
-});
-
-// Globaler Reset vom Moderator
-socket.on('scores-reset-globally', () => {
-    localStorage.setItem('playerScore', 0);
-});
-
-// Typing-Feature
-if (answerInput) {
-    answerInput.addEventListener('input', () => {
-        socket.emit('player-typing', answerInput.value);
-    });
+function renderPlayers() {
+  const ids = new Set(state.players.map((player) => player.id));
+  for (const [id, row] of rows) {
+    if (!ids.has(id)) {
+      row.root.remove();
+      rows.delete(id);
+    }
+  }
+  state.players.forEach((player, index) => {
+    const root = renderRow(player);
+    if (els.board.children[index] !== root) els.board.insertBefore(root, els.board.children[index] || null);
+  });
 }
 
-socket.on('play-correct-sound', () => {
-    correctSound.play();
-    document.body.classList.add('animate-flash-green');
-    setTimeout(() => {
-        document.body.classList.remove('animate-flash-green');
-    }, 800);
-});
+function renderBuzzer() {
+  const { locked, winnerId, winnerName } = state.buzzer;
+  const isMe = locked && winnerId === session.playerId;
+  let buzzerState = 'free';
+  if (!connected) buzzerState = 'offline';
+  else if (locked) buzzerState = isMe ? 'winner' : 'locked';
 
-socket.on('play-wrong-sound', () => {
-    wrongSound.play();
-    document.body.classList.add('animate-flash-red');
-    setTimeout(() => {
-        document.body.classList.remove('animate-flash-red');
-    }, 800);
-});
+  els.buzzer.dataset.state = buzzerState;
+  els.buzzer.disabled = buzzerState !== 'free';
+  document.body.classList.toggle('is-locked', buzzerState === 'locked');
+  const label = locked ? winnerName || '' : 'buzz';
+  setText(els.buzzerLabel, label);
+  els.buzzerLabel.classList.toggle('is-long', label.length > 7);
 
-// --- Verbindung ---
-socket.on('disconnect', () => {
-    buzzerStatus.textContent = 'Verbindung getrennt. Reconnect...';
-    buzzerStatus.classList.remove('hidden');
-    buzzerBtn.disabled = true;
-});
-
-socket.on('connect', () => {
-    if (playerName) {
-        const savedScore = parseInt(localStorage.getItem('playerScore')) || 0;
-        socket.emit('register-player', { name: playerName, score: savedScore });
-    }
-    buzzerStatus.classList.add('hidden');
-});
-
-socket.on('push-image', (imgData) => {
-    if (imgData) {
-        buzzerBtn.style.backgroundImage = `url(${imgData})`;
-        buzzerBtn.style.backgroundSize = 'cover';
-        buzzerBtn.style.backgroundPosition = 'center';
+  let status;
+  if (!connected) status = 'Verbindung getrennt – verbinde neu …';
+  else if (isMe) status = 'Du warst am schnellsten!';
+  else if (locked) status = `${winnerName || 'Jemand'} war am schnellsten!`;
+  else status = 'Buzzer ist frei!';
+  if (els.status.textContent !== status) {
+    if (locked && !isMe && connected) {
+      els.status.replaceChildren(h('span', { class: 'mark', text: winnerName || 'Jemand' }), ' war am schnellsten!');
     } else {
-        buzzerBtn.style.backgroundImage = 'none';
+      els.status.textContent = status;
     }
-});
-
-// --- AUDIO STREAMING LOGIK ---
-let mediaSource = new MediaSource();
-let sourceBuffer;
-let audioQueue = [];
-
-audio.src = URL.createObjectURL(mediaSource);
-
-mediaSource.addEventListener('sourceopen', () => {
-    sourceBuffer = mediaSource.addSourceBuffer('audio/webm; codecs=opus');
-    
-    sourceBuffer.addEventListener('updateend', () => {
-        if (audioQueue.length > 0 && !sourceBuffer.updating) {
-            sourceBuffer.appendBuffer(audioQueue.shift());
-        }
-    });
-});
-
-async function startAudioOnInteraction() {
-    if (audio.paused) {
-        audio.play().catch(e => console.log("Warte auf Interaktion..."));
-        console.log("Audio-Wiedergabe bereit!");
-    }
+  }
+  els.status.dataset.tone = connected ? '' : 'offline';
+  els.buzzer.setAttribute('aria-label', `Buzzer – ${status}`);
 }
 
-registerPlayerBtn.addEventListener('click', startAudioOnInteraction);
-buzzerBtn.addEventListener('click', startAudioOnInteraction);
-window.addEventListener('keydown', startAudioOnInteraction);
+let currentImageId = null;
+function renderImage() {
+  if (state.imageId === currentImageId) return;
+  currentImageId = state.imageId;
+  const url = currentImageId ? `/question-image/${encodeURIComponent(currentImageId)}` : '';
+  for (const img of [els.image, els.imageGrey]) {
+    if (url) img.src = url;
+    else img.removeAttribute('src');
+  }
+  document.body.classList.toggle('has-image', Boolean(url));
+}
 
-socket.on('audio-receive', async (data) => {
-    let arrayBuffer;
-    if (data instanceof ArrayBuffer) {
-        arrayBuffer = data;
-    } else {
-        arrayBuffer = new Uint8Array(data).buffer;
-    }
+function render() {
+  if (!state) return;
+  setText(els.question, state.question);
+  renderPlayers();
+  renderBuzzer();
+  renderImage();
+}
 
-    // In den Buffer schieben oder in die Warteschlange, falls der Buffer noch arbeitet
-    if (sourceBuffer && !sourceBuffer.updating) {
-        try {
-            sourceBuffer.appendBuffer(arrayBuffer);
-        } catch (e) {
-            console.error("Fehler beim Hinzufügen zum Buffer:", e);
-        }
-    } else {
-        audioQueue.push(arrayBuffer);
-    }
+socket.on('state', (next) => {
+  state = next;
+  if (syncAnswerFromServer && state.me) {
+    syncAnswerFromServer = false;
+    const me = state.players.find((player) => player.id === state.me.id);
+    if (me && document.activeElement !== els.answer) els.answer.value = me.answer || '';
+  }
+  render();
 });
+
+socket.on('fx', ({ type, playerId }) => {
+  if (type === 'buzz') {
+    play(els.sounds.buzzer);
+    if (playerId === session.playerId) flash('buzz');
+  } else if (type === 'correct') {
+    play(els.sounds.correct);
+    flash('correct');
+  } else if (type === 'wrong') {
+    play(els.sounds.wrong);
+    flash('wrong');
+  }
+});
+
+trackConnection(socket, els.conn, (connectionState) => {
+  connected = connectionState === 'online';
+  if (state) renderBuzzer();
+});
+
+// ------------------------------------------------------------ Live-Audio
+const AUDIO_TEXT = {
+  idle: '',
+  live: 'Live-Audio läuft',
+  blocked: '',
+  unsupported: 'Live-Audio wird von diesem Browser nicht unterstützt – das Spiel funktioniert trotzdem.',
+  error: 'Live-Audio wird neu verbunden …'
+};
+
+const audio = new LiveAudioPlayer(els.liveAudio, (status) => {
+  els.audioUnlock.hidden = status !== 'blocked';
+  setText(els.audioNotice, AUDIO_TEXT[status] || '');
+  if (status === 'error') setTimeout(() => request(socket, 'audio:subscribe'), 1000);
+});
+els.audioUnlock.addEventListener('click', () => audio.unlock());
+document.addEventListener('pointerdown', () => audio.unlock(), { passive: true });
+
+socket.on('connect', () => request(socket, 'audio:subscribe'));
+socket.on('audio:start', ({ streamId }) => audio.start(streamId));
+socket.on('audio:chunk', ({ streamId, data }) => audio.push(streamId, data));
+socket.on('audio:stop', () => audio.stop());

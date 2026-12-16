@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="robots" content="noindex">
+    <meta name="theme-color" content="#E2E0DA" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#232220" media="(prefers-color-scheme: dark)">
+    <script src="/js/theme.js"></script>
+    <title>BZZR Mod Office</title>
+    <link rel="icon" type="image/png" href="/favicon.png">
+    <link rel="preload" href="/fonts/archivo-latin-wdth-wght.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/css/siebdruck.css">
+    <script src="/socket.io/socket.io.min.js" defer></script>
+    <script type="module" src="/js/moderator.js"></script>
+</head>
+<body class="mod">
+
+    <header class="topbar">
+        <a class="wordmark" translate="no" href="/moderator.html">bzzr <small>Mod Office</small></a>
+        <span id="connStatus" class="conn" role="status" title="Verbindungsstatus"><span class="online-dot" data-online="false"></span><span data-label>Verbinde …</span></span>
+        <span class="spacer"></span>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Helles oder dunkles Design"></button>
+        <nav class="mod-nav" aria-label="Moderator-Navigation">
+            <a href="/tipit.html?mod=true" target="_blank" rel="noopener" class="nav-link">TipIt-Modus</a>
+            <button id="logoutBtn" type="button" class="nav-link soft">Abmelden</button>
+        </nav>
+    </header>
+
+    <main class="mod-main">
+        <h1 class="sr-only">Mod Office</h1>
+        <div class="mod-top">
+            <section class="mod-left" aria-label="Frage und Bild">
+                <form id="questionForm" class="mod-question" novalidate>
+                    <div class="eyebrow">
+                        <label for="questionInput">Frage</label>
+                        <span id="questionLive" class="on-air" hidden>auf Sendung</span>
+                    </div>
+                    <textarea id="questionInput" name="question" class="question-input" rows="2" maxlength="300" autocomplete="off" placeholder="Frage eingeben …"></textarea>
+                    <div class="row">
+                        <button type="submit" class="btn btn-ink">Frage senden</button>
+                        <button id="clearQuestionBtn" type="button" class="btn-quiet">Leeren</button>
+                    </div>
+                </form>
+
+                <section class="mod-image" aria-labelledby="imageHeading">
+                    <input type="file" id="imageUpload" accept="image/png,image/jpeg,image/gif,image/webp" class="sr-only" tabindex="-1">
+                    <button id="dropZone" type="button" class="drop-zone">
+                        <strong>Bild hinzufügen</strong>
+                        <span>Hierher ziehen, klicken oder mit Strg+V einfügen<br>PNG, JPEG, GIF oder WebP, höchstens 2 MB</span>
+                    </button>
+                    <div id="previewContainer" class="image-preview" hidden>
+                        <button id="previewBtn" type="button" class="thumb" aria-label="Fragebild ersetzen">
+                            <img id="imagePreview" alt="Aktuelles Fragebild">
+                            <span id="replaceOverlay" class="thumb-overlay" hidden>Loslassen zum Ersetzen</span>
+                        </button>
+                        <div class="image-meta">
+                            <div class="eyebrow"><h2 id="imageHeading">Bild</h2><span class="on-air">auf Sendung</span></div>
+                            <p class="small">Wird bei allen Spielern im Fragefenster gezeigt, die Frage weicht solange.</p>
+                            <div class="row">
+                                <button id="replaceImageBtn" type="button" class="btn">Ersetzen</button>
+                                <button id="deleteImageBtn" type="button" class="btn-quiet" aria-label="Fragebild entfernen">Entfernen</button>
+                            </div>
+                        </div>
+                    </div>
+                    <p id="imageStatus" class="small" role="status" aria-live="polite"></p>
+                </section>
+            </section>
+
+            <section class="mod-judge" aria-labelledby="buzzerHeading">
+                <h2 id="buzzerHeading" class="sr-only">Buzzer</h2>
+                <div class="judge-head" role="status" aria-live="assertive">
+                    <p id="waitingText" class="waiting">Warten auf Buzzer …</p>
+                    <p id="winnerHint" class="small" hidden>Gebuzzert hat</p>
+                    <p id="winnerName" class="winner-name" hidden></p>
+                    <p id="winnerAnswer" class="winner-answer" hidden></p>
+                </div>
+                <div class="points-block">
+                    <h3 id="pointsHeading" class="small">Punkte für eine richtige Antwort</h3>
+                    <div id="pointsButtons" class="points" role="group" aria-labelledby="pointsHeading"></div>
+                </div>
+                <div id="judgeControls" class="judge-controls" hidden>
+                    <button id="correctBtn" type="button" class="btn btn-ink btn-wide">Richtig <small id="correctPoints"></small></button>
+                    <button id="wrongBtn" type="button" class="btn btn-red btn-wide">Falsch <small>+1 für alle anderen</small></button>
+                    <button id="releaseBtn" type="button" class="btn-quiet">Freigeben ohne Wertung</button>
+                </div>
+            </section>
+        </div>
+
+        <section class="mod-players" aria-labelledby="playersHeading">
+            <div class="players-head">
+                <h2 id="playersHeading" class="small">Spieler <span id="playerCount"></span></h2>
+                <span class="spacer"></span>
+                <button id="audioBtn" type="button" class="btn btn-sm" aria-pressed="false"><span id="audioIcon" class="rec-dot" aria-hidden="true"></span><span id="audioLabel">Tab-Audio teilen</span></button>
+                <button id="clearAnswersBtn" type="button" class="btn-quiet">Antworten leeren</button>
+                <button id="resetScoresBtn" type="button" class="btn-quiet danger">Alle Punkte zurücksetzen</button>
+            </div>
+            <p id="noPlayers" class="empty">Noch keine Spieler beigetreten.</p>
+            <div id="playersContainer" class="player-rows"></div>
+        </section>
+    </main>
+</body>
+</html>

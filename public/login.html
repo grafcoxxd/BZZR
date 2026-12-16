@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="robots" content="noindex">
+    <meta name="theme-color" content="#E2E0DA" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#232220" media="(prefers-color-scheme: dark)">
+    <script src="/js/theme.js"></script>
+    <title>Moderator-Login – BZZR</title>
+    <link rel="icon" type="image/png" href="/favicon.png">
+    <link rel="preload" href="/fonts/archivo-latin-wdth-wght.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/css/siebdruck.css">
+    <script type="module" src="/js/login.js"></script>
+</head>
+<body>
+
+    <header class="topbar">
+        <a class="wordmark" translate="no" href="/" aria-label="bzzr – Startseite">bzzr</a>
+        <span class="spacer"></span>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Helles oder dunkles Design"></button>
+        <a href="/" class="nav-link">Zur Spielerseite</a>
+    </header>
+
+    <main id="loginView" class="join sheet">
+        <h1 class="join-title join-title-long">Mod Office<span>.</span></h1>
+        <p class="join-lead">Hier steuerst du das Spiel. Zum Mitspielen brauchst du kein Passwort.</p>
+        <form id="loginForm" novalidate>
+            <div>
+                <label for="passwordInput" class="field-label">Moderator-Passwort</label>
+                <input type="password" id="passwordInput" name="password" class="line-input" autocomplete="current-password" aria-describedby="loginError" required autofocus>
+            </div>
+            <button id="loginBtn" type="submit" class="btn btn-ink">Anmelden</button>
+            <p id="loginError" class="form-error" role="alert"></p>
+        </form>
+    </main>
+</body>
+</html>

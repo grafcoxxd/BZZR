@@ -1,133 +1,82 @@
 <!DOCTYPE html>
 <html lang="de">
 <head>
-    <link rel="icon" type="image/png" href="/favicon.png">
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="robots" content="noindex">
+    <meta name="theme-color" content="#E2E0DA" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#232220" media="(prefers-color-scheme: dark)">
+    <script src="/js/theme.js"></script>
     <title>BZZR</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
-        body {
-            font-family: 'Inter', sans-serif;
-        }
-        .player-card {
-            background-color: #1a202c;
-            color: #e2e8f0;
-            border-radius: 1rem;
-            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-        }
-        .player-slot {
-            min-height: 130px;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-        }
-
-        /* Glow Animation für den Buzzer */
-        @keyframes pulse-glow {
-            0% { box-shadow: 0 0 50px 0px rgba(255, 255, 255, 0.4); }
-            50% { box-shadow: 0 0 80px 0px rgba(224, 242, 254, 0.7); }
-            100% { box-shadow: 0 0 50px 0px rgba(255, 255, 255, 0.4); }
-        }
-        .glow-effect {
-            animation: pulse-glow 3s infinite ease-in-out !important; 
-        }
-
-        .grayscale-filter {
-            -webkit-filter: grayscale(100%) brightness(1);
-            filter: grayscale(100%) brightness(1);
-            opacity: 1;
-        }
-
-        @keyframes flash-green {
-            0% { background-color: rgba(34, 197, 94, 1); }
-            100% { background-color: #111827; }
-        }
-
-        @keyframes flash-red {
-            0% { background-color: rgba(196, 3, 3, 0.5); }
-            100% { background-color: #111827; }
-        }
-
-        @keyframes flash-white {
-            0% { background-color: #1b2947; }
-            100% { background-color: #111827; }
-        }
-
-        .animate-flash-green {
-            animation: flash-green 0.8s ease-out;
-        }
-
-        .animate-flash-red {
-            animation: flash-red 0.8s ease-out;
-        }
-
-        .animate-flash-white {
-            animation: flash-white 0.6s ease-out;
-        }
-    </style>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <link rel="icon" type="image/png" href="/favicon.png">
+    <link rel="preload" href="/fonts/archivo-latin-wdth-wght.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/css/siebdruck.css">
+    <script src="/socket.io/socket.io.min.js" defer></script>
+    <script type="module" src="/js/main.js"></script>
 </head>
-<body class="bg-gray-900 text-white min-h-screen flex flex-col items-center justify-center p-4">
+<body>
 
-    <div class="fixed top-4 left-4 z-50 flex flex-col gap-3 bg-gray-900/80 p-3 rounded-xl border border-gray-700 backdrop-blur-sm">
-        <div class="flex items-center gap-3">
-            <span class="text-xl">🎮</span>
-            <input id="gameVolume" type="range" min="0" max="1" step="0.01" value="0.2" 
-                   class="w-24 h-1.5 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-teal-400">
+    <header class="topbar">
+        <a class="wordmark" translate="no" href="/" aria-label="bzzr – Startseite">bzzr</a>
+        <span id="connStatus" class="conn" role="status" title="Verbindungsstatus"><span class="online-dot" data-online="false"></span><span data-label>Verbinde …</span></span>
+        <div class="volume" role="group" aria-label="Lautstärke und Planeten">
+            <label for="gameVolume">Sounds</label>
+            <input id="gameVolume" type="range" min="0" max="1" step="0.01" value="0.2">
+            <label for="liveVolume">Live</label>
+            <input id="liveVolume" type="range" min="0" max="1" step="0.01" value="0.5">
+            <label for="planetSpeed">Planeten</label>
+            <input id="planetSpeed" type="range" min="0" max="2" step="0.1" value="1" title="Geschwindigkeit der Planeten">
         </div>
-        
-        <div class="flex items-center gap-3">
-            <span class="text-xl">🎵</span>
-            <input id="liveVolume" type="range" min="0" max="1" step="0.01" value="0.5" 
-                   class="w-24 h-1.5 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-red-500">
-        </div>
-    </div>
-    
-    <audio id="buzzerSound" src="/sounds/buzzer.mp3"></audio>
-    <audio id="correctSound" src="/sounds/correct.mp3"></audio>
-    <audio id="wrongSound" src="/sounds/wrong.mp3"></audio>
+        <button id="audioUnlockBtn" type="button" class="btn btn-sm btn-yellow" hidden>Live-Audio aktivieren</button>
+        <span id="audioNotice" class="audio-notice" role="status" aria-live="polite"></span>
+        <span class="spacer"></span>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Helles oder dunkles Design"></button>
+        <a id="tipitLink" href="/tipit.html" class="nav-link">TipIt</a>
+        <button id="leaveBtn" type="button" class="nav-link soft" hidden>Verlassen</button>
+    </header>
 
-    <a id="tipitLink" href="/tipit.html" class="fixed top-4 right-4 z-50 rounded-lg px-4 py-2 text-sm font-bold text-white shadow-lg transition duration-300 hover:brightness-110">
-        Tipit 🤯
-    </a>
+    <audio id="buzzerSound" src="/sounds/buzzer.mp3" preload="auto"></audio>
+    <audio id="correctSound" src="/sounds/correct.mp3" preload="auto"></audio>
+    <audio id="wrongSound" src="/sounds/wrong.mp3" preload="auto"></audio>
+    <audio id="liveAudio"></audio>
 
-    <div id="game-container" class="w-full flex flex-col items-center justify-between">
-        <div id="nameEntry" class="w-full max-w-sm flex flex-col items-center gap-4 mt-10">
-            <input type="text" id="playerNameInput" placeholder="Dein Name" class="flex-grow p-3 rounded-lg bg-gray-700 border border-gray-600 text-white focus:outline-none focus:ring-2 focus:ring-teal-400 text-center">
-            <button id="registerPlayerBtn" class="bg-teal-500 hover:bg-teal-600 text-white font-bold py-3 px-6 rounded-lg transition duration-300">
-                Beitreten
-            </button>
-        </div>
-    
-        <div id="buzzer-section" class="hidden w-full max-w-[1550px] mt-8">
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-                <div class="lg:col-span-3 flex flex-col justify-between gap-4">
-                    <div id="slot-0" class="player-slot"></div>
-                    <div id="slot-4" class="player-slot"></div>
-                    <div id="slot-2" class="player-slot"></div>
-                </div>
-
-                <div class="lg:col-span-6 flex flex-col items-center">
-                    <div id="questionDisplay" class="min-h-14 mb-10 px-4 text-center text-3xl sm:text-4xl font-bold text-white break-words"></div>
-                    <button id="buzzerBtn" style="box-shadow: 2px 2px 8px 5px rgba(0,0,0,0.15); text-shadow: 3px 2px 1px rgba(0,0,0,0.7);" class="bg-red-500 hover:bg-red-500 text-white font-bold mb-6 p-20 rounded-full text-4xl sm:text-6xl transition-all duration-300 transform hover:scale-105 min-h-[400px] min-w-[400px]">
-                    </button>
-                    <p id="buzzerStatus" class="text-xl text-yellow-300 font-semibold text-center"></p>
-                    <input type="text" id="answerInput" placeholder="Deine Antwort" class="w-full max-w-sm mt-4 p-3 rounded-lg bg-gray-700 border border-gray-600 text-white font-bold focus:outline-none focus:ring-2 focus:ring-teal-400 text-center">
-                </div>
-
-                <div class="lg:col-span-3 flex flex-col justify-between gap-4">
-                    <div id="slot-1" class="player-slot"></div>
-                    <div id="slot-5" class="player-slot"></div>
-                    <div id="slot-3" class="player-slot"></div>
-                </div>
+    <section id="joinView" class="join sheet" hidden>
+        <h1 class="join-title">bzzr<span>.</span></h1>
+        <form id="joinForm" novalidate>
+            <div>
+                <label for="playerNameInput" class="field-label">Dein Name</label>
+                <input type="text" id="playerNameInput" name="nickname" class="line-input" maxlength="20" autocomplete="nickname" spellcheck="false" required>
             </div>
-        </div>
-    </div>
-    
-    <script src="/socket.io/socket.io.js"></script>
-    <script src="/js/main.js"></script>
-    
+            <button id="joinBtn" type="submit" class="btn btn-ink">Beitreten</button>
+            <p id="joinError" class="form-error" role="alert"></p>
+        </form>
+    </section>
+
+    <main id="gameView" class="stage" hidden aria-label="Spielfeld">
+        <h1 class="sr-only">BZZR – Buzzer</h1>
+        <section id="questionPanel" class="panel sheet" aria-label="Frage">
+            <div class="panel-img">
+                <img id="questionImage" class="img-color" alt="Bild zur Frage" decoding="async">
+                <img id="questionImageGrey" class="img-grey" alt="" decoding="async">
+            </div>
+            <div class="q-part">
+                <h2 id="questionDisplay" class="question" aria-live="polite"></h2>
+                <ul id="board" class="board" aria-label="Punktestand"></ul>
+            </div>
+            <div class="answer-dock">
+                <label for="answerInput" class="field-label">Deine Antwort</label>
+                <input type="text" id="answerInput" name="answer" class="line-input" placeholder="Tippen, sobald du dran bist …" maxlength="200" autocomplete="off" spellcheck="false">
+            </div>
+        </section>
+
+        <section class="buzz-area" aria-label="Buzzer">
+            <button id="buzzerBtn" type="button" class="buzzer" data-state="free" aria-describedby="buzzerStatus">
+                <span class="buzzer-sun" aria-hidden="true"></span>
+                <span class="buzzer-disc"><span id="buzzerLabel" class="buzzer-label">buzz</span></span>
+            </button>
+            <p id="buzzerStatus" class="sr-only" role="status" aria-live="polite"></p>
+            <p class="key-hint sheet"><span class="kbd">Leertaste</span> drückt den Buzzer</p>
+        </section>
+    </main>
 </body>
 </html>
