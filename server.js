@@ -84,10 +84,10 @@ function createBzzrServer(overrides = {}) {
   app.use(express.static(PUBLIC_DIR, {
     index: 'index.html',
     setHeaders(res, filePath) {
-      if (/[\\/](fonts|sounds)[\\/]/.test(filePath) || filePath.endsWith('favicon.png')) {
+      if (/[\\/]fonts[\\/]/.test(filePath) || filePath.endsWith('favicon.png')) {
         res.set('Cache-Control', 'public, max-age=604800');
       } else {
-        // HTML, CSS und JS: immer per ETag revalidieren, damit Updates sofort ankommen.
+        // HTML, CSS, JS und Sounds: immer per ETag revalidieren, damit Updates sofort ankommen.
         res.set('Cache-Control', 'no-cache');
       }
     }

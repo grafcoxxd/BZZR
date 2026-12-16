@@ -7,6 +7,7 @@ import { LiveAudioPlayer } from './audio-player.js';
 import { playerMark } from './player-marks.js';
 import { createOrbits } from './orbits.js';
 import { glitchIn } from './glitch.js';
+import { InstantSound } from './instant-sound.js';
 
 const els = {
   joinView: $('#joinView'),
@@ -26,7 +27,7 @@ const els = {
   conn: $('#connStatus'),
   audioUnlock: $('#audioUnlockBtn'),
   audioNotice: $('#audioNotice'),
-  sounds: { buzzer: $('#buzzerSound'), correct: $('#correctSound'), wrong: $('#wrongSound'), transition: $('#transitionSound') },
+  sounds: { buzzer: $('#buzzerSound'), correct: $('#correctSound'), wrong: $('#wrongSound') },
   liveAudio: $('#liveAudio')
 };
 
@@ -125,7 +126,6 @@ setupVolume({
   buzzer: els.sounds.buzzer,
   correct: els.sounds.correct,
   wrong: els.sounds.wrong,
-  transition: els.sounds.transition,
   liveAudio: els.liveAudio
 });
 
@@ -151,6 +151,21 @@ if (!storage.get('bzzr.playerToken')) {
   els.nameInput.value = session.savedName();
 }
 
+// Der Sound beginnt mit einem Klick und muss deshalb genau beim Drücken kommen. Auf
+// die Antwort des Servers zu warten wäre hörbar zu spät – also vorher selbst prüfen.
+const transitionSound = new InstantSound('/sounds/transition_beeps.mp3');
+for (const type of ['pointerdown', 'keydown']) {
+  els.joinView.addEventListener(type, () => transitionSound.prepare(), { passive: true });
+}
+
+/** Wird der Server diesen Namen annehmen? Gleiche Regeln wie join() in lib/game.js. */
+function canJoin(name) {
+  if (!connected || !state || 'targetTerm' in state.tipit) return false; // targetTerm sieht nur die Moderation
+  const key = name.toLocaleLowerCase('de-DE');
+  const existing = state.players.find((player) => player.name.toLocaleLowerCase('de-DE') === key);
+  return existing ? !existing.online : state.players.length < state.rules.maxPlayers;
+}
+
 els.joinForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const name = els.nameInput.value.trim();
@@ -159,11 +174,18 @@ els.joinForm.addEventListener('submit', async (event) => {
     els.nameInput.focus();
     return;
   }
+  const expected = canJoin(name);
+  const volume = Number($('#gameVolume').value);
+  if (expected) transitionSound.play(volume);
   els.joinBtn.disabled = true;
   const result = await session.join(name);
   els.joinBtn.disabled = false;
-  if (result.ok) play(els.sounds.transition);
-  else els.joinError.textContent = result.error;
+  if (result.ok) {
+    if (!expected) transitionSound.play(volume);
+  } else {
+    transitionSound.stop(); // z. B. Name im selben Moment vergeben
+    els.joinError.textContent = result.error;
+  }
   audio.unlock();
 });
 

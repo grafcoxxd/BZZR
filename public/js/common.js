@@ -227,13 +227,12 @@ export function confirmDialog({ title, message, details = [], actions, cancelLab
  * Verbindet die Lautstärkeregler mit Audio-Elementen und speichert die Werte.
  * game: Spielsounds (Buzzer, richtig, falsch) – liveAudio: Live-Stream.
  */
-export function setupVolume({ gameSlider, liveSlider, buzzer, correct, wrong, transition, liveAudio }) {
+export function setupVolume({ gameSlider, liveSlider, buzzer, correct, wrong, liveAudio }) {
   const applyGame = () => {
     const volume = Number(gameSlider.value);
     if (buzzer) buzzer.volume = volume;
     if (correct) correct.volume = volume * 0.6;
     if (wrong) wrong.volume = volume * 0.6;
-    if (transition) transition.volume = volume;
     storage.set('gameVolume', volume);
   };
   const applyLive = () => {
