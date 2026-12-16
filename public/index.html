@@ -38,6 +38,7 @@
     <audio id="buzzerSound" src="/sounds/buzzer.mp3" preload="auto"></audio>
     <audio id="correctSound" src="/sounds/correct.mp3" preload="auto"></audio>
     <audio id="wrongSound" src="/sounds/wrong.mp3" preload="auto"></audio>
+    <audio id="transitionSound" src="/sounds/transition_beeps.mp3" preload="auto"></audio>
     <audio id="liveAudio"></audio>
 
     <section id="joinView" class="join sheet" hidden>
@@ -55,9 +56,9 @@
     <main id="gameView" class="stage" hidden aria-label="Spielfeld">
         <h1 class="sr-only">BZZR – Buzzer</h1>
         <section id="questionPanel" class="panel sheet" aria-label="Frage">
-            <div class="panel-img">
-                <img id="questionImage" class="img-color" alt="Bild zur Frage" decoding="async">
-                <img id="questionImageGrey" class="img-grey" alt="" decoding="async">
+            <div id="questionImageLayer" class="panel-img">
+                <img id="questionImage" class="img-color" alt="Bild zur Frage" decoding="sync">
+                <img id="questionImageGrey" class="img-grey" alt="" decoding="sync">
             </div>
             <div class="q-part">
                 <h2 id="questionDisplay" class="question" aria-live="polite"></h2>
@@ -72,7 +73,7 @@
         <section class="buzz-area" aria-label="Buzzer">
             <button id="buzzerBtn" type="button" class="buzzer" data-state="free" aria-describedby="buzzerStatus">
                 <span class="buzzer-sun" aria-hidden="true"></span>
-                <span class="buzzer-disc"><span id="buzzerLabel" class="buzzer-label">buzz</span></span>
+                <span class="buzzer-disc"><span id="buzzerLabel" class="buzzer-label">bzzr</span></span>
             </button>
             <p id="buzzerStatus" class="sr-only" role="status" aria-live="polite"></p>
             <p class="key-hint sheet"><span class="kbd">Leertaste</span> drückt den Buzzer</p>

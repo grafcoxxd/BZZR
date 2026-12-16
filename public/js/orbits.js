@@ -9,6 +9,7 @@
 // einer. Bei "Bewegung reduzieren" stehen alle still, bis jemand am Regler dreht.
 
 import { storage } from './common.js';
+import { startShootingStars } from './shooting-star.js';
 
 const TILT = 0.42; // Höhe der Bahn-Ellipse im Verhältnis zur Breite
 const SIZE_MEAN = 0.82; // Größe auf halber Strecke, links und rechts außen
@@ -106,6 +107,8 @@ export function createOrbits() {
   let anchorEl = null;
   let drawn = '';
   let drawnScale = 0;
+  let middle = null; // gezeichneter Mittelpunkt { x, y }
+  let glides = []; // laufende Fahrt des ganzen Systems zu einem neuen Mittelpunkt
 
   const shapeOf = (rx, scale) => ({ rx: rx * scale, ry: rx * scale * TILT, size: scale * SIZE_MEAN, swing: SIZE_SWING });
 
@@ -129,7 +132,22 @@ export function createOrbits() {
     sync();
   }
 
-  function measure() {
+  /** Verschiebung, um die das System gerade noch neben seinem Ziel liegt. */
+  function glideOffset() {
+    if (!glides.some((glide) => glide.playState === 'running')) return null;
+    const { m41, m42 } = new DOMMatrix(getComputedStyle(sides.back.center).transform);
+    return { x: m41, y: m42 };
+  }
+
+  /** Lässt das bereits am Ziel gezeichnete System von (x, y) daneben dorthin fahren. */
+  function glideFrom(x, y, timing) {
+    for (const glide of glides) glide.cancel();
+    const frames = [{ transform: `translate(${x}px, ${y}px)` }, { transform: 'translate(0, 0)' }];
+    glides = Object.values(sides).flatMap(({ svg, center }) => [svg, center])
+      .map((el) => el.animate(frames, { fill: 'backwards', ...timing }));
+  }
+
+  function measure(glideTiming = null) {
     const visible = Boolean(anchorEl && anchorEl.isConnected && anchorEl.getClientRects().length);
     sides.back.layer.hidden = !visible;
     sides.front.layer.hidden = !visible;
@@ -142,6 +160,9 @@ export function createOrbits() {
     const key = `${cx} ${cy} ${scale}`;
     if (key === drawn) return;
     drawn = key;
+    const before = middle;
+    const offset = glideOffset();
+    middle = { x: cx, y: cy };
 
     Object.values(sides).forEach(({ svg, center }, sweep) => {
       svg.replaceChildren(...radii.map((r) => arcPath(cx, cy, r * scale, r * scale * TILT, sweep)));
@@ -153,6 +174,12 @@ export function createOrbits() {
       for (const { half, rx, path } of orbits) path.effect.setKeyframes(orbitFrames(half, shapeOf(rx, scale)));
     }
     drawnScale = scale;
+
+    // Verschiebt sich das Ziel während der Fahrt, geht es von der aktuellen Stelle aus weiter
+    const timing = glideTiming || (offset && { duration: 400, easing: 'ease-out' });
+    if (before && timing) {
+      glideFrom(before.x + (offset ? offset.x : 0) - cx, before.y + (offset ? offset.y : 0) - cy, timing);
+    }
   }
 
   const currentSpeed = () => savedSpeed() ?? (reduceMotion.matches ? 0 : 1);
@@ -169,17 +196,21 @@ export function createOrbits() {
     }
   }
 
-  new ResizeObserver(measure).observe(document.body);
-  window.addEventListener('resize', measure);
+  // Stehen die Planeten still, bleibt auch der Himmel ruhig
+  startShootingStars(sides.back.layer, () => currentSpeed() > 0);
+
+  new ResizeObserver(() => measure()).observe(document.body);
+  window.addEventListener('resize', () => measure());
   reduceMotion.addEventListener('change', sync);
-  if (document.fonts) document.fonts.ready.then(measure);
+  if (document.fonts) document.fonts.ready.then(() => measure());
 
   return {
-    anchor(element) {
+    /** Mit glideTiming (WAAPI-Zeitangaben) fährt das System hinüber, statt zu springen. */
+    anchor(element, glideTiming = null) {
       anchorEl = element;
-      measure();
+      measure(glideTiming);
     },
-    refresh: measure,
+    refresh: () => measure(),
     /** Verbindet einen Schieberegler mit der Geschwindigkeit. */
     bindSpeed(slider) {
       const show = () => {

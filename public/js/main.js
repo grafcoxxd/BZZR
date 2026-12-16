@@ -6,6 +6,7 @@ import {
 import { LiveAudioPlayer } from './audio-player.js';
 import { playerMark } from './player-marks.js';
 import { createOrbits } from './orbits.js';
+import { glitchIn } from './glitch.js';
 
 const els = {
   joinView: $('#joinView'),
@@ -21,12 +22,11 @@ const els = {
   status: $('#buzzerStatus'),
   answer: $('#answerInput'),
   board: $('#board'),
-  image: $('#questionImage'),
-  imageGrey: $('#questionImageGrey'),
+  imageLayer: $('#questionImageLayer'),
   conn: $('#connStatus'),
   audioUnlock: $('#audioUnlockBtn'),
   audioNotice: $('#audioNotice'),
-  sounds: { buzzer: $('#buzzerSound'), correct: $('#correctSound'), wrong: $('#wrongSound') },
+  sounds: { buzzer: $('#buzzerSound'), correct: $('#correctSound'), wrong: $('#wrongSound'), transition: $('#transitionSound') },
   liveAudio: $('#liveAudio')
 };
 
@@ -41,10 +41,83 @@ orbits.bindSpeed($('#planetSpeed'));
 
 // Die Planeten kreisen im Spiel um den Buzzer, beim Beitreten um die Namenskarte.
 function showView(view) {
+  if (transition && transition.view === view) return; // der Übergang läuft bereits dorthin
+  finishTransition();
+  const other = view === 'game' ? els.joinView : els.gameView;
+  if (!other.hidden && !reducedMotion.matches) {
+    startTransition(view);
+    return;
+  }
   els.joinView.hidden = view !== 'join';
   els.gameView.hidden = view !== 'game';
   orbits.anchor(view === 'game' ? els.buzzer : els.joinView);
   if (view === 'game') warmUpEffects($('.buzzer-sun', els.buzzer));
+}
+
+// Wechsel zwischen Namenskarte und Spielfeld (Zeiten in Millisekunden): Die alte
+// Ansicht blendet aus, das Planetensystem fährt hinüber, dann erscheint die neue:
+// die Namenskarte weich, das Spielfeld mit einem Glitch.
+const CHANGE = { out: 350, glideDelay: 230, glide: 1350, inDelay: 1400, in: 600 };
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let transition = null; // { view, from, to, animations, glitches, unlock }
+
+// Auftritt des Spielfelds, leicht versetzt; after zählt ab CHANGE.inDelay
+const GLITCHES = [
+  { el: $('#questionPanel'), after: 0, duration: 500, strips: 18, shift: 34, plates: ['var(--red)', 'var(--blue)'] },
+  { el: els.buzzer, after: 80, duration: 500, strips: 15, shift: 46, plates: ['var(--blue)', 'var(--yellow)'] },
+  { el: $('.key-hint'), after: 260, duration: 300, strips: 4, shift: 16, plates: ['var(--red)', 'var(--blue)'] }
+];
+
+// Beim Spielfeld einzeln statt über #gameView: die Planeten laufen zwischen Buzzer und Fragefenster hindurch
+const fadingParts = (view) => (view === 'game' ? [$('#questionPanel'), els.buzzer, $('.key-hint'), els.leaveBtn] : [els.joinView]);
+
+function startTransition(view) {
+  const toGame = view === 'game';
+  const [from, to] = toGame ? [els.joinView, els.gameView] : [els.gameView, els.joinView];
+  window.scrollTo(0, 0);
+  // Die alte Ansicht bleibt an ihrem Platz, darunter steht schon die neue.
+  // absolute statt fixed: fixed würde die Ebenen von Buzzer und Planeten vertauschen.
+  const { left, top, width, height } = from.getBoundingClientRect();
+  Object.assign(from.style, { position: 'absolute', left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`, margin: '0' });
+  from.inert = true;
+  to.hidden = false;
+  to.inert = true;
+  orbits.anchor(toGame ? els.buzzer : els.joinView, { delay: CHANGE.glideDelay, duration: CHANGE.glide, easing: 'cubic-bezier(0.65, 0, 0.35, 1)' });
+
+  const fadeOut = fadingParts(toGame ? 'join' : 'game').map((el) => el.animate(
+    [{}, { opacity: 0 }],
+    { duration: CHANGE.out, easing: 'ease-out', fill: 'forwards' }
+  ));
+  // Beim Spielfeld blendet nur „Verlassen“ weich ein, den Rest übernimmt der Glitch
+  const fadeIn = (toGame ? [els.leaveBtn] : fadingParts(view)).map((el) => el.animate(
+    [{ opacity: 0 }, {}],
+    { delay: CHANGE.inDelay, duration: CHANGE.in, easing: 'ease-out', fill: 'backwards' }
+  ));
+  const glitches = toGame ? GLITCHES.map(({ el, after, ...look }) => glitchIn(el, { delay: CHANGE.inDelay + after, ...look })) : [];
+  // Bedienbar, sobald die neue Ansicht sichtbar wird – nicht erst am Ende
+  const unlock = setTimeout(() => {
+    to.inert = false;
+    for (const glitch of glitches) glitch.start();
+  }, CHANGE.inDelay);
+  transition = { view, from, to, animations: [...fadeOut, ...fadeIn], glitches, unlock };
+  fadeIn[0].onfinish = () => {
+    finishTransition();
+    if (toGame) warmUpEffects($('.buzzer-sun', els.buzzer));
+  };
+}
+
+/** Beendet den Übergang und räumt die alte Ansicht weg. */
+function finishTransition() {
+  if (!transition) return;
+  const { from, to, animations, glitches, unlock } = transition;
+  transition = null;
+  clearTimeout(unlock);
+  from.hidden = true;
+  for (const animation of animations) animation.cancel();
+  for (const glitch of glitches) glitch.cancel();
+  from.removeAttribute('style');
+  from.inert = false;
+  to.inert = false;
 }
 setupVolume({
   gameSlider: $('#gameVolume'),
@@ -52,24 +125,25 @@ setupVolume({
   buzzer: els.sounds.buzzer,
   correct: els.sounds.correct,
   wrong: els.sounds.wrong,
+  transition: els.sounds.transition,
   liveAudio: els.liveAudio
 });
 
 // ------------------------------------------------------------ Sitzung
 const session = createPlayerSession(socket, {
   onJoined(result) {
-    showView('game');
     els.leaveBtn.hidden = false;
     els.joinError.textContent = '';
     if (result.rejoined) toast(`Willkommen zurück, ${result.name}!`, 'success');
     syncAnswerFromServer = true;
     render();
+    showView('game'); // zuletzt: die Planeten brauchen den fertigen Aufbau als Ziel
   },
   onSignedOut(message) {
-    showView('join');
     els.leaveBtn.hidden = true;
     els.joinError.textContent = message || '';
     if (!els.nameInput.value) els.nameInput.value = session.savedName();
+    showView('join');
   }
 });
 if (!storage.get('bzzr.playerToken')) {
@@ -88,7 +162,8 @@ els.joinForm.addEventListener('submit', async (event) => {
   els.joinBtn.disabled = true;
   const result = await session.join(name);
   els.joinBtn.disabled = false;
-  if (!result.ok) els.joinError.textContent = result.error;
+  if (result.ok) play(els.sounds.transition);
+  else els.joinError.textContent = result.error;
   audio.unlock();
 });
 
@@ -119,7 +194,7 @@ window.addEventListener('keydown', (event) => {
   const target = event.target;
   const isTyping = target instanceof HTMLTextAreaElement || target.isContentEditable
     || (target instanceof HTMLInputElement && !['range', 'checkbox', 'radio', 'button'].includes(target.type));
-  if (isTyping || els.gameView.hidden) return;
+  if (isTyping || els.gameView.hidden || els.gameView.inert) return;
   event.preventDefault();
   if (!event.repeat) pressBuzzer();
 });
@@ -181,7 +256,7 @@ function renderBuzzer() {
   els.buzzer.dataset.state = buzzerState;
   els.buzzer.disabled = buzzerState !== 'free';
   document.body.classList.toggle('is-locked', buzzerState === 'locked');
-  const label = locked ? winnerName || '' : 'buzz';
+  const label = locked ? winnerName || '' : 'bzzr';
   setText(els.buzzerLabel, label);
   els.buzzerLabel.classList.toggle('is-long', label.length > 7);
 
@@ -201,16 +276,53 @@ function renderBuzzer() {
   els.buzzer.setAttribute('aria-label', `Buzzer – ${status}`);
 }
 
+const IMAGE_FADE = 450; // etwas länger als --image-fade in siebdruck.css
 let currentImageId = null;
+
 function renderImage() {
   if (state.imageId === currentImageId) return;
   currentImageId = state.imageId;
-  const url = currentImageId ? `/question-image/${encodeURIComponent(currentImageId)}` : '';
-  for (const img of [els.image, els.imageGrey]) {
-    if (url) img.src = url;
-    else img.removeAttribute('src');
+  if (currentImageId) showImage(currentImageId);
+  else hideImage();
+}
+
+/** Lädt das Bild erst vollständig und blendet dann über (von der Frage oder vom alten Bild). */
+async function showImage(id) {
+  const next = els.imageLayer.cloneNode(true);
+  const images = [...next.querySelectorAll('img')];
+  for (const img of images) img.src = `/question-image/${encodeURIComponent(id)}`;
+  try {
+    await Promise.all(images.map((img) => img.decode()));
+  } catch {
+    if (currentImageId !== id) return;
+    currentImageId = null; // nächster Spielstand versucht es erneut
+    hideImage();
+    return;
   }
-  document.body.classList.toggle('has-image', Boolean(url));
+  if (currentImageId !== id) return; // inzwischen ersetzt oder entfernt
+
+  const previous = els.imageLayer;
+  previous.before(next);
+  els.imageLayer = next;
+  if (document.body.classList.contains('has-image')) {
+    // Das alte Bild liegt noch über dem neuen und blendet aus
+    for (const el of [previous, ...previous.querySelectorAll('[id]')]) el.removeAttribute('id');
+    previous.classList.add('is-leaving');
+    setTimeout(() => previous.remove(), IMAGE_FADE);
+  } else {
+    previous.remove();
+    void getComputedStyle(next).opacity; // Startwert festhalten, sonst gibt es keine Überblendung
+    document.body.classList.add('has-image');
+  }
+}
+
+function hideImage() {
+  document.body.classList.remove('has-image');
+  const layer = els.imageLayer;
+  setTimeout(() => {
+    if (document.body.classList.contains('has-image')) return;
+    for (const img of layer.querySelectorAll('img')) img.removeAttribute('src');
+  }, IMAGE_FADE);
 }
 
 function render() {

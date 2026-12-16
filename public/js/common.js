@@ -227,12 +227,13 @@ export function confirmDialog({ title, message, details = [], actions, cancelLab
  * Verbindet die Lautstärkeregler mit Audio-Elementen und speichert die Werte.
  * game: Spielsounds (Buzzer, richtig, falsch) – liveAudio: Live-Stream.
  */
-export function setupVolume({ gameSlider, liveSlider, buzzer, correct, wrong, liveAudio }) {
+export function setupVolume({ gameSlider, liveSlider, buzzer, correct, wrong, transition, liveAudio }) {
   const applyGame = () => {
     const volume = Number(gameSlider.value);
     if (buzzer) buzzer.volume = volume;
     if (correct) correct.volume = volume * 0.6;
     if (wrong) wrong.volume = volume * 0.6;
+    if (transition) transition.volume = volume;
     storage.set('gameVolume', volume);
   };
   const applyLive = () => {
@@ -360,3 +361,45 @@ export function createPlayerSession(socket, { onJoined, onSignedOut }) {
   };
 }
 
+
+/**
+ * Dateien per Drag & Drop annehmen. Die ganze Seite ist Ablagefläche, damit der
+ * Browser eine knapp daneben losgelassene Datei nicht einfach öffnet.
+ * highlight(true/false) schaltet die Markierung, onFile(datei) bekommt die Datei
+ * (undefined, wenn nur ein Link gezogen wurde), enabled() sagt, ob gerade angenommen wird.
+ */
+export function acceptFileDrop({ highlight, onFile, enabled = () => true }) {
+  let leaveTimer = 0;
+  let active = false;
+  const setActive = (on) => {
+    clearTimeout(leaveTimer);
+    if (on !== active) highlight(on);
+    active = on;
+  };
+  // Dateien und aus Webseiten gezogene Bilder/Links; Text und TipIt-Karten bleiben unberührt
+  const concerns = (event) => {
+    const types = event.dataTransfer ? [...event.dataTransfer.types] : [];
+    return types.includes('Files') || types.includes('text/uri-list');
+  };
+  for (const type of ['dragenter', 'dragover']) {
+    window.addEventListener(type, (event) => {
+      if (!concerns(event)) return;
+      event.preventDefault();
+      const ready = enabled();
+      event.dataTransfer.dropEffect = ready ? 'copy' : 'none';
+      setActive(ready);
+    });
+  }
+  // dragleave kommt auch beim Wechsel zwischen Elementen. Erst wenn danach kein
+  // dragover mehr folgt, hat die Datei die Seite wirklich verlassen.
+  window.addEventListener('dragleave', () => {
+    clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(() => setActive(false), 200);
+  });
+  window.addEventListener('drop', (event) => {
+    if (!concerns(event)) return;
+    event.preventDefault();
+    setActive(false);
+    if (enabled()) onFile(event.dataTransfer.files[0]);
+  });
+}

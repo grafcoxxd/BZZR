@@ -62,7 +62,7 @@ test('Browsertests', { timeout: 180000 }, async (t) => {
     await page.goto(env.url + url);
     await page.fill('#playerNameInput', name);
     await page.click('#joinBtn');
-    await page.waitForSelector('#gameView:not([hidden])');
+    await page.waitForSelector('#gameView:not([hidden]):not([inert])'); // inert = Übergang läuft noch
     return { page, errors };
   }
 
@@ -189,6 +189,36 @@ test('Browsertests', { timeout: 180000 }, async (t) => {
     await mod.waitForSelector('.toast[data-type="error"]');
     await mod.click('#deleteImageBtn');
     await player.waitForFunction(() => !document.body.classList.contains('has-image') && !document.querySelector('#questionImage').hasAttribute('src'));
+
+    // Drag & Drop: Markierung flackert nicht, und daneben losgelassene Dateien landen trotzdem in BZZR
+    const drop = await mod.evaluate(async (base64) => {
+      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([bytes], 'frage.png', { type: 'image/png' }));
+      const fire = (target, type) => {
+        const event = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer });
+        target.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      const zone = document.querySelector('#dropZone');
+      let changes = 0;
+      const observer = new MutationObserver((list) => { changes += list.length; });
+      observer.observe(zone, { attributes: true, attributeFilter: ['class'] });
+      const stops = [zone, zone.children[0], zone.children[1], zone];
+      for (let i = 0; i < 12; i += 1) {
+        fire(stops[i % 4], 'dragenter');
+        fire(stops[(i + 3) % 4], 'dragleave');
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        fire(stops[i % 4], 'dragover');
+      }
+      const marked = zone.classList.contains('is-over');
+      const prevented = fire(document.querySelector('#questionInput'), 'drop');
+      return { changes, marked, prevented, after: zone.classList.contains('is-over') };
+    }, png.toString('base64'));
+    assert.deepEqual(drop, { changes: 1, marked: true, prevented: true, after: false });
+    await player.waitForFunction(() => document.body.classList.contains('has-image'));
+    await mod.click('#deleteImageBtn');
+    await player.waitForFunction(() => !document.body.classList.contains('has-image'));
     await late.context().close();
     await playerCtx.close();
     await modCtx.close();

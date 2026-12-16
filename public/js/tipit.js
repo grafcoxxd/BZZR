@@ -1,7 +1,7 @@
 // TipIt – Spieler- und Moderatoransicht
 import {
   $, h, setText, setNumber, animate, connect, request, trackConnection, throttle, toast, report, confirmDialog,
-  trapFocus, createPlayerSession, storage
+  trapFocus, createPlayerSession, storage, acceptFileDrop
 } from './common.js';
 import { playerMark } from './player-marks.js';
 
@@ -966,16 +966,10 @@ function setupImport() {
   els.importFile.addEventListener('change', () => {
     if (els.importFile.files[0]) readImportFile(els.importFile.files[0]);
   });
-  els.importDrop.addEventListener('dragover', (event) => {
-    event.preventDefault();
-    els.importDrop.classList.add('is-over');
-  });
-  els.importDrop.addEventListener('dragleave', () => els.importDrop.classList.remove('is-over'));
-  els.importDrop.addEventListener('drop', (event) => {
-    event.preventDefault();
-    els.importDrop.classList.remove('is-over');
-    const file = event.dataTransfer.files[0];
-    if (file) readImportFile(file);
+  acceptFileDrop({
+    enabled: () => !els.importModal.hidden,
+    highlight: (on) => els.importDrop.classList.toggle('is-over', on),
+    onFile: (file) => { if (file) readImportFile(file); }
   });
 
   els.applyImport.addEventListener('click', async () => {

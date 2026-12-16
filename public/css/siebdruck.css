@@ -46,6 +46,8 @@
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0.9 0 0 0 -0.32'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   --giant: #1F7C78;
   --moon: #3B3A38;
+  --star-core: #1C1B1A;
+  --star-glow: rgba(241, 194, 50, 0.85);
   --dots: radial-gradient(circle, var(--ink) 30%, transparent 33%) 0 0 / 11px 11px;
   --font: 'Archivo', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -70,6 +72,8 @@
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.7 0 0 0 -0.3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   --giant: #2B8E88;
   --moon: #C8C4BB;
+  --star-core: #FFFFFF;
+  --star-glow: rgba(255, 244, 214, 0.6);
 }
 
 /* ------------------------------------------------------------- Basis */
@@ -238,6 +242,8 @@ a { color: inherit; }
 
 /* ----------------------------------------------------- Spielfläche */
 .stage {
+  position: relative;
+  overflow-x: clip; /* versetzte Glitch-Streifen machen die Seite sonst kurz breiter */
   flex: 1;
   display: grid;
   grid-template-columns: minmax(340px, 500px) 1fr;
@@ -266,7 +272,12 @@ a { color: inherit; }
 .answer-dock { position: relative; z-index: 2; margin-top: auto; padding-top: 24px; }
 
 /* Fragebild im Fenster: Frage und Liste weichen, das Antwortfeld liegt auf dem Bild */
-.panel-img { position: absolute; inset: 0; z-index: 1; display: none; }
+.panel { --image-fade: 400ms; }
+.panel-img { position: absolute; inset: 0; z-index: 1; opacity: 0; visibility: hidden; }
+/* visibility bleibt während der Überblendung sichtbar und schaltet erst am Ende um */
+.panel-img, .q-part, .answer-dock::before { transition: opacity var(--image-fade) ease, visibility var(--image-fade); }
+.panel-img.is-leaving { animation: image-leave var(--image-fade) ease forwards; }
+@keyframes image-leave { to { opacity: 0; } }
 .panel-img img {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; object-position: center 30%;
@@ -278,9 +289,10 @@ a { color: inherit; }
   background: radial-gradient(circle, rgba(0, 0, 0, 0.55) 26%, transparent 29%) 0 0 / 6px 6px;
   opacity: 0.18;
 }
-body.has-image .panel-img { display: block; }
-body.has-image .q-part { visibility: hidden; }
-body.has-image .answer-dock { margin: auto -18px -12px; padding: 12px 18px 16px; background: var(--card); }
+/* Feld hinter der Antwort: blendet mit dem Bild ein, die Eingabe selbst bleibt stehen */
+.answer-dock::before { content: ''; position: absolute; inset: 12px -18px -14px; z-index: -1; background: var(--card); opacity: 0; }
+body.has-image .panel-img, body.has-image .answer-dock::before { opacity: 1; visibility: visible; }
+body.has-image .q-part { opacity: 0; visibility: hidden; }
 body.is-locked .panel-img .img-grey { opacity: 1; }
 body.is-locked .panel-img .img-color { opacity: 0; }
 
@@ -408,11 +420,23 @@ body.is-locked .panel-img .img-color { opacity: 0; }
 .sky { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
 .sky-back { z-index: 1; }
 .sky-front { z-index: 3; }
-.sky > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sky > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; /* beim Verschieben fehlt sonst der Rand */ }
 .sky > svg > path { fill: none; stroke: var(--ink); stroke-opacity: 0.22; stroke-width: 1.5; stroke-dasharray: 2 7; stroke-linecap: round; }
 .sky-center { position: absolute; }
 .planet { position: absolute; left: 0; top: 0; }
 .planet > * { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); }
+/* Sternschnuppe: dünne, nach links auslaufende Spur und ein Leuchten am Kopf (Flug in shooting-star.js) */
+.shooting-star { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.shooting-star i {
+  position: absolute; left: -100px; top: -1px; width: 100px; height: 2px;
+  background: var(--ink);
+  clip-path: polygon(0 50%, 100% 0, 100% 100%);
+  transform-origin: 100% 50%;
+}
+.shooting-star b {
+  position: absolute; left: -13px; top: -13px; width: 26px; height: 26px; border-radius: 50%;
+  background: radial-gradient(circle, var(--star-core) 0 8%, var(--star-glow) 14%, transparent 68%);
+}
 .p-ball { border-radius: 50%; }
 .p-red { background: var(--red); }
 .p-blue { background: var(--blue); }
@@ -573,7 +597,7 @@ body.is-locked .panel-img .img-color { opacity: 0; }
 .image-preview { display: flex; align-items: center; gap: 24px; }
 .thumb { position: relative; flex: none; width: 200px; height: 140px; padding: 0; border: 0; background: var(--card); }
 .thumb img { width: 100%; height: 100%; object-fit: cover; object-position: center 30%; display: block; }
-.thumb-overlay { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(40, 70, 180, 0.75); color: #fff; font-weight: 600; }
+.thumb-overlay { pointer-events: none; position: absolute; inset: 0; display: grid; place-items: center; background: rgba(40, 70, 180, 0.75); color: #fff; font-weight: 600; }
 .image-meta { display: flex; flex-direction: column; gap: 8px; }
 
 .mod-judge { display: flex; flex-direction: column; gap: 26px; padding-left: 48px; }
@@ -668,8 +692,9 @@ body.is-locked .panel-img .img-color { opacity: 0; }
   .board .name { font-size: 17px; }
   .board .tag { font-size: 12px; margin-left: 4px; }
   .board .score { font-size: 24px; }
+  .panel { transition: min-height var(--image-fade) ease; }
   body.has-image .panel { min-height: 300px; }
-  body.has-image .answer-dock { margin: auto -10px -4px; padding: 8px 12px 10px; }
+  .answer-dock::before { inset: 8px -10px -8px; }
   .buzz-area { gap: 22px; padding-bottom: 0; }
   .buzzer { --size: clamp(200px, min(400px, 66vw, 40svh), 400px); }
   .key-hint { display: none; }

@@ -1,5 +1,5 @@
 // Mod Office: Steuerung des Buzzer-Modus
-import { $, h, setText, setNumber, animate, connect, request, trackConnection, toast, report, confirmDialog, storage, play } from './common.js';
+import { $, h, setText, setNumber, animate, connect, request, trackConnection, toast, report, confirmDialog, storage, play, acceptFileDrop } from './common.js';
 import { playerMark } from './player-marks.js';
 
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -293,23 +293,16 @@ els.replaceImage.addEventListener('click', () => els.imageUpload.click());
 els.imageUpload.addEventListener('change', () => uploadImage(els.imageUpload.files[0]));
 els.deleteImage.addEventListener('click', () => act('image:clear', undefined, 'Bild entfernt.'));
 
-for (const zone of [els.dropZone, els.previewBtn]) {
-  zone.addEventListener('dragover', (event) => {
-    event.preventDefault();
-    if (zone === els.dropZone) zone.classList.add('is-over');
-    else els.replaceOverlay.hidden = false;
-  });
-  zone.addEventListener('dragleave', () => {
-    zone.classList.remove('is-over');
-    els.replaceOverlay.hidden = true;
-  });
-  zone.addEventListener('drop', (event) => {
-    event.preventDefault();
-    zone.classList.remove('is-over');
-    els.replaceOverlay.hidden = true;
-    uploadImage(event.dataTransfer.files[0]);
-  });
-}
+acceptFileDrop({
+  highlight(on) {
+    els.dropZone.classList.toggle('is-over', on);
+    els.replaceOverlay.hidden = !on;
+  },
+  onFile(file) {
+    if (file) uploadImage(file);
+    else toast('Das war nur ein Link, keine Bilddatei. Kopiere das Bild und füge es mit Strg+V ein.', 'error');
+  }
+});
 
 window.addEventListener('paste', (event) => {
   const items = event.clipboardData ? [...event.clipboardData.items] : [];
