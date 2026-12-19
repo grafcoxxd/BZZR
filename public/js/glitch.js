@@ -1,9 +1,13 @@
-// Glitch-Auftritt: Ein Element baut sich in waagerechten Streifen von oben nach
-// unten auf. Neue Streifen blitzen kurz als Farbfläche auf, sitzen dann seitlich
-// versetzt wie ein verrutschter Siebdruck und rasten schließlich ein.
+// Glitch-Auftritt und -Abgang in waagerechten Streifen.
 //
-// Jeder Streifen erscheint nur einmal – die ganze Fläche flackert nie, damit der
-// große Buzzer für lichtempfindliche Menschen kein Blitzlicht wird.
+// Auftritt: Das Element baut sich von oben nach unten auf. Neue Streifen blitzen
+// kurz als Farbfläche auf, sitzen dann seitlich versetzt wie ein verrutschter
+// Siebdruck und rasten schließlich ein.
+// Abgang: Das Element zerfällt in Streifen, die abwechselnd nach links und rechts
+// immer schneller auseinandergleiten und in zufälliger Reihenfolge wegbrechen.
+//
+// Jeder Streifen erscheint bzw. verschwindet nur einmal – die ganze Fläche flackert
+// nie, damit der große Buzzer für lichtempfindliche Menschen kein Blitzlicht wird.
 // Technik (versetzte clip-path-Streifen) nach codrops/CSSGlitchEffect.
 
 const STEP = 42; // Millisekunden je Bildschritt: bewusst ruckartig
@@ -35,8 +39,8 @@ function clip(strips) {
   }).join(', ')})`;
 }
 
-/** Berechnet für jede Ebene, welche Streifen sie in welchem Schritt zeigt. */
-function plan({ duration, strips: count, shift }) {
+/** Auftritt: welche Streifen jede Ebene in welchem Schritt zeigt. */
+function planIn({ duration, strips: count, shift }) {
   const steps = Math.round(duration / STEP);
   const strips = cutStrips(count).map((strip, index) => ({
     ...strip,
@@ -65,6 +69,38 @@ function plan({ duration, strips: count, shift }) {
         offset: step / steps,
         easing: 'step-end',
         clipPath: name === 'base' && step === steps ? 'none' : clip(shown[name]),
+        transform: name === 'base' ? 'none' : `translateX(${x[name].toFixed(1)}px)`
+      });
+    }
+  }
+  return { frames, duration: steps * STEP };
+}
+
+/** Abgang: alle Streifen gleiten auseinander und brechen nacheinander weg. */
+function planOut({ duration, strips: count, shift }) {
+  const steps = Math.round(duration / STEP);
+  const strips = cutStrips(count).map((strip, index) => ({
+    ...strip,
+    end: Math.round(random(0.3, 1) * (steps - 1)), // ab diesem Schritt ist der Streifen weg
+    side: index % 2 ? 'left' : 'right',
+    plate: Math.random() < 0.4 ? (index % 2 ? 'plateA' : 'plateB') : null
+  }));
+
+  const frames = { base: [], left: [], right: [], plateA: [], plateB: [] };
+  for (let step = 0; step <= steps; step += 1) {
+    const shown = { base: [], left: [], right: [], plateA: [], plateB: [] };
+    for (const strip of strips) {
+      if (step === 0) shown.base.push(strip);
+      else if (step < strip.end) shown[strip.side].push(strip);
+      else if (step === strip.end && strip.plate) shown[strip.plate].push(strip);
+    }
+    const reach = 1.8 * shift * (step / steps) ** 1.6; // erst langsam, dann schnell
+    const x = { base: 0, left: -reach, right: reach, plateA: -reach * 1.3, plateB: reach * 1.3 };
+    for (const name of Object.keys(frames)) {
+      frames[name].push({
+        offset: step / steps,
+        easing: 'step-end',
+        clipPath: name === 'base' && step === 0 ? 'none' : clip(shown[name]),
         transform: name === 'base' ? 'none' : `translateX(${x[name].toFixed(1)}px)`
       });
     }
@@ -101,6 +137,16 @@ function copyOf(el) {
   return copy;
 }
 
+/** Kopien und Farbflächen über el legen und mit der Hauptanimation gleichschalten. */
+function addLayers(el, frames, plates, timing, currentTime) {
+  const layers = [[copyOf(el), 'left'], [copyOf(el), 'right'], [plateOf(el, plates[0]), 'plateA'], [plateOf(el, plates[1]), 'plateB']];
+  for (const [layer, name] of layers) {
+    place(layer, el);
+    layer.animate(frames[name], { ...timing, fill: 'both' }).currentTime = currentTime;
+  }
+  return layers.map(([layer]) => layer);
+}
+
 function plateOf(el, color) {
   const plate = document.createElement('div');
   const { zIndex, borderRadius } = getComputedStyle(el);
@@ -114,7 +160,7 @@ function plateOf(el, color) {
  * erst dann an, damit sie den aktuellen Inhalt zeigen), cancel() räumt alles weg.
  */
 export function glitchIn(el, { delay, duration, strips, shift, plates }) {
-  const { frames, duration: length } = plan({ duration, strips, shift });
+  const { frames, duration: length } = planIn({ duration, strips, shift });
   const main = el.animate(frames.base, { delay, duration: length, fill: 'backwards' });
   const layers = [];
   const clear = () => layers.splice(0).forEach((layer) => layer.remove());
@@ -122,15 +168,7 @@ export function glitchIn(el, { delay, duration, strips, shift, plates }) {
   return {
     start() {
       if (main.playState !== 'running' || !el.getClientRects().length) return;
-      const add = (layer, name) => {
-        place(layer, el);
-        layers.push(layer);
-        layer.animate(frames[name], { delay, duration: length, fill: 'both' }).currentTime = main.currentTime;
-      };
-      add(copyOf(el), 'left');
-      add(copyOf(el), 'right');
-      add(plateOf(el, plates[0]), 'plateA');
-      add(plateOf(el, plates[1]), 'plateB');
+      layers.push(...addLayers(el, frames, plates, { delay, duration: length }, main.currentTime));
     },
     cancel() {
       main.cancel();
@@ -138,3 +176,22 @@ export function glitchIn(el, { delay, duration, strips, shift, plates }) {
     }
   };
 }
+
+/**
+ * Lässt el sofort per Glitch verschwinden. Es bleibt danach unsichtbar, bis
+ * cancel() aufgerufen wird – dann sollte el schon versteckt sein.
+ */
+export function glitchOut(el, { duration, strips, shift, plates }) {
+  const { frames, duration: length } = planOut({ duration, strips, shift });
+  const main = el.animate(frames.base, { duration: length, fill: 'forwards' });
+  const layers = el.getClientRects().length ? addLayers(el, frames, plates, { duration: length }, 0) : [];
+  const clear = () => layers.splice(0).forEach((layer) => layer.remove());
+  main.onfinish = clear;
+  return {
+    cancel() {
+      main.cancel();
+      clear();
+    }
+  };
+}
+

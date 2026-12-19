@@ -28,6 +28,12 @@
 
   const refresh = () => apply(saved() || deviceTheme());
 
+  // Ankunft per Flug von der Buzzer-Seite: TipIt bleibt unsichtbar, bis es sich per Glitch aufbaut
+  try {
+    const arrived = Number(sessionStorage.getItem('bzzr.arrive'));
+    if (location.pathname === '/tipit.html' && Date.now() - arrived < 10000) root.classList.add('arriving');
+  } catch { /* gesperrter Speicher: normal anzeigen */ }
+
   refresh();
   document.addEventListener('DOMContentLoaded', refresh);
   device.addEventListener('change', refresh);

@@ -4,6 +4,8 @@ import {
   trapFocus, createPlayerSession, storage, acceptFileDrop
 } from './common.js';
 import { playerMark } from './player-marks.js';
+import { glitchIn, glitchOut } from './glitch.js';
+import { ARRIVE_KEY } from './dive.js';
 
 const wantsModerator = new URLSearchParams(window.location.search).get('mod') === 'true';
 const LOGIN_URL = `/login.html?next=${encodeURIComponent('/tipit.html?mod=true')}`;
@@ -84,21 +86,113 @@ socket.on('session', ({ isModerator: authenticated }) => {
   }
 });
 
+// ------------------------------------------------- Ankunft per Flug
+// Kommt man per Flug von der Buzzer-Seite, ist alles unsichtbar (Klasse arriving,
+// gesetzt in theme.js). Sobald feststeht, welche Ansicht gilt, baut sie sich per Glitch auf.
+const PRINT = ['var(--red)', 'var(--blue)'];
+let arrived = !document.documentElement.classList.contains('arriving');
+try { sessionStorage.removeItem(ARRIVE_KEY); } catch { /* egal */ }
+
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/** Teile der sichtbaren Ansicht, die sich nacheinander per Glitch aufbauen. */
+function viewParts(game, start) {
+  const content = game
+    ? [...$('.tip-main').children, $('.players')].filter((el) => el.getClientRects().length)
+    : [els.joinView];
+  return content.map((el, index) => ({ el, delay: start + index * 70, duration: 480, strips: game ? 10 : 14, shift: 34 }));
+}
+
+function glitchInAll(parts) {
+  return parts.map(({ el, delay, ...options }) => {
+    const glitch = glitchIn(el, { delay, plates: PRINT, ...options });
+    setTimeout(() => glitch.start(), delay);
+    return glitch;
+  });
+}
+
+function arrive() {
+  if (arrived) return;
+  const game = !els.gameView.hidden;
+  if (game ? !state : els.joinView.hidden) return; // Ansicht oder Inhalt stehen noch nicht fest
+  arrived = true;
+  requestAnimationFrame(() => {
+    document.documentElement.classList.remove('arriving');
+    if (reducedMotion.matches) return;
+    glitchInAll([{ el: $('.topbar'), delay: 0, duration: 300, strips: 4, shift: 18 }, ...viewParts(game, 120)]);
+  });
+}
+
+// Anmelden bzw. Verlassen: Die alte Ansicht zerfällt per Glitch (wie auf der
+// Buzzer-Seite), danach baut sich die neue Stück für Stück auf.
+const CHANGE_OUT = 380;
+let change = null; // { from, to, timer, glitches }
+
+function finishChange() {
+  if (!change) return;
+  const { from, to, timer, glitches } = change;
+  change = null;
+  clearTimeout(timer);
+  for (const glitch of glitches) glitch.cancel();
+  from.hidden = true;
+  from.inert = false;
+  to.hidden = false;
+  to.inert = false;
+}
+
+function showView(view) {
+  const game = view === 'game';
+  const [from, to] = game ? [els.joinView, els.gameView] : [els.gameView, els.joinView];
+  if (change && change.to === to) return; // läuft bereits dorthin
+  finishChange();
+  // Beim Laden der Seite (oder während der Ankunft per Flug) einfach umschalten
+  if (from.hidden || !arrived || document.documentElement.classList.contains('arriving') || reducedMotion.matches) {
+    from.hidden = true;
+    to.hidden = false;
+    return;
+  }
+  from.inert = true;
+  const out = glitchOut(from, { duration: CHANGE_OUT, strips: game ? 14 : 10, shift: 34, plates: PRINT });
+  change = { from, to, glitches: [out], timer: 0 };
+  change.timer = setTimeout(() => {
+    const current = change;
+    out.cancel();
+    from.hidden = true;
+    from.inert = false;
+    // Gesperrt, bis der Aufbau steht: Solange liegen Bild-Kopien der Felder darüber
+    to.inert = true;
+    to.hidden = false;
+    if (game && state) render(); // erst jetzt sichtbar: z. B. abgeschnittene Hinweistexte neu messen
+    const parts = viewParts(game, 0);
+    current.glitches = glitchInAll(parts);
+    const end = Math.max(0, ...parts.map(({ delay, duration }) => delay + duration));
+    current.timer = setTimeout(() => {
+      to.inert = false;
+      if (change === current) change = null;
+    }, end + 50);
+  }, CHANGE_OUT);
+}
+// Sicherheitsnetz, falls der Server nicht antwortet
+setTimeout(() => {
+  if (arrived) return;
+  arrived = true;
+  document.documentElement.classList.remove('arriving');
+}, 3000);
+
 const session = wantsModerator ? null : createPlayerSession(socket, {
   onJoined() {
-    els.joinView.hidden = true;
-    els.gameView.hidden = false;
     els.leaveBtn.hidden = false;
     els.joinError.textContent = '';
     syncAnswerFromServer = true;
+    showView('game');
     render();
   },
   onSignedOut(message) {
-    els.gameView.hidden = true;
-    els.joinView.hidden = false;
+    showView('join');
     els.leaveBtn.hidden = true;
     els.joinError.textContent = message || '';
     if (!els.nameInput.value) els.nameInput.value = session.savedName();
+    arrive();
   }
 });
 
@@ -106,6 +200,7 @@ if (session) {
   if (!storage.get('bzzr.playerToken')) {
     els.joinView.hidden = false;
     els.nameInput.value = session.savedName();
+    arrive();
   }
   els.joinForm.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -601,6 +696,7 @@ function render() {
   renderPlayers();
   renderAssignBar();
   if (isModerator) refreshEditorPurchases();
+  arrive();
 }
 
 socket.on('state', (next) => {

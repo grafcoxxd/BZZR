@@ -6,8 +6,9 @@ import {
 import { LiveAudioPlayer } from './audio-player.js';
 import { playerMark } from './player-marks.js';
 import { createOrbits } from './orbits.js';
-import { glitchIn } from './glitch.js';
+import { glitchIn, glitchOut } from './glitch.js';
 import { InstantSound } from './instant-sound.js';
+import { diveIntoRingPlanet, ARRIVE_KEY } from './dive.js';
 
 const els = {
   joinView: $('#joinView'),
@@ -56,21 +57,24 @@ function showView(view) {
 }
 
 // Wechsel zwischen Namenskarte und Spielfeld (Zeiten in Millisekunden): Die alte
-// Ansicht blendet aus, das Planetensystem fährt hinüber, dann erscheint die neue:
-// die Namenskarte weich, das Spielfeld mit einem Glitch.
-const CHANGE = { out: 350, glideDelay: 230, glide: 1350, inDelay: 1400, in: 600 };
+// Ansicht zerfällt per Glitch, das Planetensystem fährt hinüber, dann baut sich
+// die neue per Glitch auf.
+const CHANGE = { out: 380, glideDelay: 230, glide: 1350, inDelay: 1400 };
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-let transition = null; // { view, from, to, animations, glitches, unlock }
+let transition = null; // { view, from, to, animations, glitches, timers }
 
-// Auftritt des Spielfelds, leicht versetzt; after zählt ab CHANGE.inDelay
-const GLITCHES = [
-  { el: $('#questionPanel'), after: 0, duration: 500, strips: 18, shift: 34, plates: ['var(--red)', 'var(--blue)'] },
-  { el: els.buzzer, after: 80, duration: 500, strips: 15, shift: 46, plates: ['var(--blue)', 'var(--yellow)'] },
-  { el: $('.key-hint'), after: 260, duration: 300, strips: 4, shift: 16, plates: ['var(--red)', 'var(--blue)'] }
-];
-
-// Beim Spielfeld einzeln statt über #gameView: die Planeten laufen zwischen Buzzer und Fragefenster hindurch
-const fadingParts = (view) => (view === 'game' ? [$('#questionPanel'), els.buzzer, $('.key-hint'), els.leaveBtn] : [els.joinView]);
+// Glitch-Teile je Ansicht. Beim Spielfeld einzeln statt über #gameView: die Planeten
+// laufen zwischen Buzzer und Fragefenster hindurch. after: Versatz beim Auftritt.
+const PRINT = ['var(--red)', 'var(--blue)'];
+const PARTS = {
+  game: [
+    { el: $('#questionPanel'), after: 0, duration: 500, strips: 18, shift: 34, plates: PRINT },
+    { el: els.buzzer, after: 80, duration: 500, strips: 15, shift: 46, plates: ['var(--blue)', 'var(--yellow)'] },
+    { el: $('.key-hint'), after: 260, duration: 300, strips: 4, shift: 16, plates: PRINT }
+  ],
+  join: [{ el: els.joinView, after: 0, duration: 500, strips: 14, shift: 34, plates: PRINT }]
+};
+const lastIn = (view) => Math.max(...PARTS[view].map(({ after, duration }) => after + duration));
 
 function startTransition(view) {
   const toGame = view === 'game';
@@ -85,34 +89,30 @@ function startTransition(view) {
   to.inert = true;
   orbits.anchor(toGame ? els.buzzer : els.joinView, { delay: CHANGE.glideDelay, duration: CHANGE.glide, easing: 'cubic-bezier(0.65, 0, 0.35, 1)' });
 
-  const fadeOut = fadingParts(toGame ? 'join' : 'game').map((el) => el.animate(
-    [{}, { opacity: 0 }],
-    { duration: CHANGE.out, easing: 'ease-out', fill: 'forwards' }
-  ));
-  // Beim Spielfeld blendet nur „Verlassen“ weich ein, den Rest übernimmt der Glitch
-  const fadeIn = (toGame ? [els.leaveBtn] : fadingParts(view)).map((el) => el.animate(
-    [{ opacity: 0 }, {}],
-    { delay: CHANGE.inDelay, duration: CHANGE.in, easing: 'ease-out', fill: 'backwards' }
-  ));
-  const glitches = toGame ? GLITCHES.map(({ el, after, ...look }) => glitchIn(el, { delay: CHANGE.inDelay + after, ...look })) : [];
-  // Bedienbar, sobald die neue Ansicht sichtbar wird – nicht erst am Ende
-  const unlock = setTimeout(() => {
-    to.inert = false;
-    for (const glitch of glitches) glitch.start();
-  }, CHANGE.inDelay);
-  transition = { view, from, to, animations: [...fadeOut, ...fadeIn], glitches, unlock };
-  fadeIn[0].onfinish = () => {
-    finishTransition();
-    if (toGame) warmUpEffects($('.buzzer-sun', els.buzzer));
-  };
+  const outs = PARTS[toGame ? 'join' : 'game'].map(({ el, after, ...look }) => glitchOut(el, { ...look, duration: CHANGE.out }));
+  const ins = PARTS[view].map(({ el, after, ...look }) => glitchIn(el, { delay: CHANGE.inDelay + after, ...look }));
+  // „Verlassen“ ist nur ein Link in der Kopfzeile: weich statt Glitch
+  const animations = toGame ? [els.leaveBtn.animate([{ opacity: 0 }, {}], { delay: CHANGE.inDelay, duration: 500, easing: 'ease-out', fill: 'backwards' })] : [];
+  const timers = [
+    // Bedienbar, sobald die neue Ansicht erscheint – nicht erst am Ende
+    setTimeout(() => {
+      to.inert = false;
+      for (const glitch of ins) glitch.start();
+    }, CHANGE.inDelay),
+    setTimeout(() => {
+      finishTransition();
+      if (toGame) warmUpEffects($('.buzzer-sun', els.buzzer));
+    }, CHANGE.inDelay + lastIn(view) + 50)
+  ];
+  transition = { view, from, to, animations, glitches: [...outs, ...ins], timers };
 }
 
 /** Beendet den Übergang und räumt die alte Ansicht weg. */
 function finishTransition() {
   if (!transition) return;
-  const { from, to, animations, glitches, unlock } = transition;
+  const { from, to, animations, glitches, timers } = transition;
   transition = null;
-  clearTimeout(unlock);
+  timers.forEach(clearTimeout);
   from.hidden = true;
   for (const animation of animations) animation.cancel();
   for (const glitch of glitches) glitch.cancel();
@@ -154,8 +154,11 @@ if (!storage.get('bzzr.playerToken')) {
 // Der Sound beginnt mit einem Klick und muss deshalb genau beim Drücken kommen. Auf
 // die Antwort des Servers zu warten wäre hörbar zu spät – also vorher selbst prüfen.
 const transitionSound = new InstantSound('/sounds/transition_beeps.mp3');
+// Verlassen klappt immer (notfalls nur auf diesem Gerät) – der Rückweg-Sound braucht keine Prüfung.
+const backSound = new InstantSound('/sounds/back_transition_beeps.mp3');
 for (const type of ['pointerdown', 'keydown']) {
   els.joinView.addEventListener(type, () => transitionSound.prepare(), { passive: true });
+  els.leaveBtn.addEventListener(type, () => backSound.prepare(), { passive: true });
 }
 
 /** Wird der Server diesen Namen annehmen? Gleiche Regeln wie join() in lib/game.js. */
@@ -190,8 +193,65 @@ els.joinForm.addEventListener('submit', async (event) => {
 });
 
 els.leaveBtn.addEventListener('click', async () => {
+  backSound.play(Number($('#gameVolume').value));
   await session.leave();
   toast('Du hast das Spiel verlassen. Deine Punkte sind damit freigegeben.', 'info');
+});
+
+// Zu TipIt: Flug in den Ringplaneten, dort baut sich die TipIt-Seite per Glitch auf
+let diving = false;
+$('#tipitLink').addEventListener('click', (event) => {
+  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  diveToTipit();
+});
+
+// Auch ein Klick auf den kleinen Ringplaneten selbst führt zu TipIt – aber nicht, solange er
+// am Buzzer vorbeizieht: Wer buzzern will, soll nicht aus Versehen die Seite verlassen.
+document.documentElement.classList.add('ring-link');
+const BUZZER_GUARD = 36; // px Abstand um den Buzzer, in dem der Ring nicht reagiert
+document.addEventListener('click', (event) => {
+  const ring = event.target instanceof Element && event.target.closest('.p-ring');
+  if (!ring || event.button !== 0) return;
+  if (!els.gameView.hidden && els.buzzer.getClientRects().length) {
+    const b = els.buzzer.getBoundingClientRect();
+    const r = ring.getBoundingClientRect();
+    const gap = Math.hypot(r.left + r.width / 2 - (b.left + b.width / 2), r.top + r.height / 2 - (b.top + b.height / 2)) - b.width / 2 - r.width / 2;
+    if (gap < BUZZER_GUARD) {
+      // Liegt der Ring gerade vor dem Buzzer, war der Klick fürs Buzzern gedacht
+      if (Math.hypot(event.clientX - (b.left + b.width / 2), event.clientY - (b.top + b.height / 2)) <= b.width / 2) els.buzzer.click();
+      return;
+    }
+  }
+  diveToTipit();
+});
+
+function diveToTipit() {
+  if (diving) return;
+  const url = $('#tipitLink').href;
+  finishTransition();
+  const go = () => {
+    try { sessionStorage.setItem(ARRIVE_KEY, String(Date.now())); } catch { /* dann ohne Glitch */ }
+    window.location.href = url;
+  };
+  // Tiefe: Buzzer bzw. Namenskarte = Mitte des Systems (1), davor Fragefenster und Kopfzeile
+  const parts = [
+    { el: $('.topbar'), depth: 0.3 },
+    ...(els.gameView.hidden
+      ? [{ el: els.joinView, depth: 1 }]
+      // Buzzer und Hinweis einzeln: Bewegte man den Bereich drumherum, würde er zu einer
+      // eigenen Ebene und der Buzzer rutschte unter die hinteren Planeten
+      : [{ el: $('#questionPanel'), depth: 0.5 }, { el: els.buzzer, depth: 1 }, { el: $('.key-hint'), depth: 1 }])
+  ];
+  // Der riesig vorbeifliegende Buzzer darf das Planetensystem nicht mitziehen
+  orbits.hold(true);
+  diving = !reducedMotion.matches && diveIntoRingPlanet({ parts, done: go });
+  if (!diving) go();
+}
+window.addEventListener('pageshow', (event) => {
+  if (!event.persisted) return;
+  diving = false;
+  orbits.hold(false);
 });
 
 // ------------------------------------------------------------- Buzzer

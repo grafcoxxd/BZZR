@@ -281,7 +281,12 @@ export function warmUpEffects(...elements) {
   ensureFlash();
   if (reducedMotion.matches) return;
   flashEl.style.background = 'var(--yellow)';
-  flashEl.animate([{ opacity: 0.004 }, { opacity: 0.004 }], 300);
+  // Auf einen Punkt geschrumpft: Je nach Grafikkarte und Bildschirm färbte selbst
+  // diese fast durchsichtige Fläche das ganze Bild kurz ein.
+  flashEl.animate([
+    { opacity: 0.004, transform: 'scale(0.001)' },
+    { opacity: 0.004, transform: 'scale(0.001)' }
+  ], 300);
   for (const element of elements) {
     element.animate([
       { opacity: 0.004, transform: 'translate(-6%, -6%) scale(0.8)' },

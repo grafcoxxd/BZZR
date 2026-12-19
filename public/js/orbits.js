@@ -71,6 +71,12 @@ function startOrbit(el, half, shape, period, phase) {
       { offset: 0, opacity: visible[0], easing: 'step-end' },
       { offset: 0.5, opacity: visible[1], easing: 'step-end' },
       { offset: 1, opacity: visible[1] }
+    ], timing),
+    // Die gerade versteckte Hälfte darf auch keine Klicks abfangen (klickbarer Ringplanet)
+    el.animate([
+      { offset: 0, visibility: visible[0] ? 'visible' : 'hidden', easing: 'step-end' },
+      { offset: 0.5, visibility: visible[1] ? 'visible' : 'hidden', easing: 'step-end' },
+      { offset: 1, visibility: visible[1] ? 'visible' : 'hidden' }
     ], timing)
   ];
   for (const animation of animations) animation.currentTime = phase * period * 1000;
@@ -109,6 +115,7 @@ export function createOrbits() {
   let drawnScale = 0;
   let middle = null; // gezeichneter Mittelpunkt { x, y }
   let glides = []; // laufende Fahrt des ganzen Systems zu einem neuen Mittelpunkt
+  let held = false; // beim Flug zu TipIt: nicht neu ausrichten
 
   const shapeOf = (rx, scale) => ({ rx: rx * scale, ry: rx * scale * TILT, size: scale * SIZE_MEAN, swing: SIZE_SWING });
 
@@ -148,6 +155,7 @@ export function createOrbits() {
   }
 
   function measure(glideTiming = null) {
+    if (held) return;
     const visible = Boolean(anchorEl && anchorEl.isConnected && anchorEl.getClientRects().length);
     sides.back.layer.hidden = !visible;
     sides.front.layer.hidden = !visible;
@@ -211,6 +219,11 @@ export function createOrbits() {
       measure(glideTiming);
     },
     refresh: () => measure(),
+    /** Hält das System an seinem Platz fest, auch wenn sich Fenster oder Buzzer verändern. */
+    hold(value) {
+      held = value;
+      if (!held) measure();
+    },
     /** Verbindet einen Schieberegler mit der Geschwindigkeit. */
     bindSpeed(slider) {
       const show = () => {
