@@ -6,9 +6,10 @@ import {
 import { LiveAudioPlayer } from './audio-player.js';
 import { playerMark } from './player-marks.js';
 import { createOrbits } from './orbits.js';
+import { createStars } from './stars.js';
 import { glitchIn, glitchOut } from './glitch.js';
 import { InstantSound } from './instant-sound.js';
-import { diveIntoRingPlanet, ARRIVE_KEY } from './dive.js';
+import { diveIntoRingPlanet, warmUpDive, ARRIVE_KEY } from './dive.js';
 
 const els = {
   joinView: $('#joinView'),
@@ -38,6 +39,7 @@ let connected = false;
 let lastPress = 0;
 let syncAnswerFromServer = false; // nach Beitritt/Neuladen die gespeicherte Antwort übernehmen
 const rows = new Map(); // playerId -> { root, mark, color, name, tag, score }
+const stars = createStars();
 const orbits = createOrbits();
 orbits.bindSpeed($('#planetSpeed'));
 
@@ -54,6 +56,7 @@ function showView(view) {
   els.gameView.hidden = view !== 'game';
   orbits.anchor(view === 'game' ? els.buzzer : els.joinView);
   if (view === 'game') warmUpEffects($('.buzzer-sun', els.buzzer));
+  warmUpDive();
 }
 
 // Wechsel zwischen Namenskarte und Spielfeld (Zeiten in Millisekunden): Die alte
@@ -234,18 +237,19 @@ function diveToTipit() {
     try { sessionStorage.setItem(ARRIVE_KEY, String(Date.now())); } catch { /* dann ohne Glitch */ }
     window.location.href = url;
   };
-  // Tiefe: Buzzer bzw. Namenskarte = Mitte des Systems (1), davor Fragefenster und Kopfzeile
+  // Der Buzzer ist die Mitte des Sonnensystems. Alles andere ist Bedienoberfläche direkt vor
+  // der Kamera (near), die Kopfzeile noch etwas näher als der Rest
   const parts = [
-    { el: $('.topbar'), depth: 0.3 },
+    { el: $('.topbar'), near: 0.6 },
     ...(els.gameView.hidden
-      ? [{ el: els.joinView, depth: 1 }]
+      ? [{ el: els.joinView, near: 1 }]
       // Buzzer und Hinweis einzeln: Bewegte man den Bereich drumherum, würde er zu einer
       // eigenen Ebene und der Buzzer rutschte unter die hinteren Planeten
-      : [{ el: $('#questionPanel'), depth: 0.5 }, { el: els.buzzer, depth: 1 }, { el: $('.key-hint'), depth: 1 }])
+      : [{ el: $('#questionPanel'), near: 1 }, { el: els.buzzer }, { el: $('.key-hint'), near: 1 }])
   ];
   // Der riesig vorbeifliegende Buzzer darf das Planetensystem nicht mitziehen
   orbits.hold(true);
-  diving = !reducedMotion.matches && diveIntoRingPlanet({ parts, done: go });
+  diving = !reducedMotion.matches && diveIntoRingPlanet({ parts, stars, done: go });
   if (!diving) go();
 }
 window.addEventListener('pageshow', (event) => {

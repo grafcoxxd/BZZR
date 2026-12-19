@@ -418,6 +418,10 @@ body.is-locked .panel-img .img-color { opacity: 0; }
 
 .key-hint { position: absolute; bottom: 0; padding: 4px 12px; font-size: 14px; color: var(--ink-soft); }
 
+/* Sternenhimmel (stars.js): ganz hinten, direkt auf dem Seitenhintergrund. isolation hält ihn davor */
+.has-stars body { isolation: isolate; }
+.stars { position: fixed; left: 0; top: 0; z-index: -1; pointer-events: none; }
+
 /* --------------------------------------------- Planeten um den Buzzer */
 .sky { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
 .sky-back { z-index: 1; }
@@ -430,6 +434,9 @@ body.is-locked .panel-img .img-color { opacity: 0; }
 /* Vorbeifliegende Teile würden die Seite sonst scrollbar machen – die Bildlaufleiste verschöbe alles */
 .is-diving, .is-diving body { overflow: hidden; }
 .is-diving body { pointer-events: none; }
+/* Der Verlauf im Hell/Dunkel-Knopf bekommt im Flug eine eigene Ebene. Sonst zeichnet ihn die Grafikkarte
+   beim Vergrößern neu und muss dafür erst ein Programm übersetzen: 0,3 s Hänger gleich nach dem Klick. */
+.is-diving .theme-toggle::before { will-change: transform; }
 /* Ankunft auf der TipIt-Seite: unsichtbar, bis der Glitch-Aufbau startet (tipit.js).
    Sicherheitsnetz: Nach 4 Sekunden erscheint alles auch ohne Skript. */
 .arriving .topbar, .arriving #joinView, .arriving #gameView { visibility: hidden; animation: arrive-anyway 0s 4s forwards; }
